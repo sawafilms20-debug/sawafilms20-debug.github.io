@@ -15,6 +15,7 @@ const LINKEDIN = "https://www.linkedin.com/in/raheekkanjo/";
 const INSTAGRAM = "https://www.instagram.com/raheek_kanjo/";
 const FACEBOOK = "https://www.facebook.com/raheeq.kanjo/";
 const FORLANSO = "https://www.forlanso.com/en/raheek-kanjo";
+const PORTFOLIO = "https://portfolio.raheeqkanjo.com/";
 
 export const ID = {
   person: `${SITE_URL}/#person`,
@@ -162,7 +163,7 @@ const PERSON: Node = {
     inLanguage: "ar",
   },
   email: EMAIL,
-  sameAs: [LINKEDIN, INSTAGRAM, FACEBOOK, FORLANSO],
+  sameAs: [LINKEDIN, INSTAGRAM, FACEBOOK, FORLANSO, PORTFOLIO],
   knowsLanguage: ["ar", "en"],
   knowsAbout: [
     "كتابة المحتوى التسويقي",
