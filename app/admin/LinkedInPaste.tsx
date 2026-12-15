@@ -5,6 +5,7 @@ import { rpc, RpcError } from "./rpc";
 import { linkedInPostUrl, linkedInToArticle } from "@/lib/linkedin";
 import { Dialog, Field } from "./ui";
 import { findSharesCsv, isZip } from "./zip";
+import { t, useLang } from "./i18n";
 
 /* Paste a LinkedIn post, get a draft.
  *
@@ -34,6 +35,7 @@ export function LinkedInPasteDialog({
   onDrafted: (articleId: number) => void;
   onQueued?: () => void;
 }) {
+  useLang();
   const [text, setText] = useState("");
   const [url, setUrl] = useState("");
   const [busy, setBusy] = useState(false);
@@ -64,10 +66,16 @@ export function LinkedInPasteDialog({
       setUrl(r.postUrl);
       setTruncated(r.truncated);
       if (r.truncated) {
-        toast("وصل النص مقطوعًا — راجعيه، أو الصقي المنشور كاملًا بدل الرابط.", "bad");
+        toast(
+          t(
+            "وصل النص مقطوعًا — راجعيه، أو الصقي المنشور كاملًا بدل الرابط.",
+            "The text arrived cut short — check it, or paste the whole post instead of the link."
+          ),
+          "bad"
+        );
       }
     } catch (e) {
-      toast(e instanceof RpcError ? e.message : "تعذّرت قراءة المنشور.", "bad");
+      toast(e instanceof RpcError ? e.message : t("تعذّرت قراءة المنشور.", "Could not read the post."), "bad");
     } finally {
       setFetching(false);
     }
@@ -83,7 +91,10 @@ export function LinkedInPasteDialog({
     try {
       const clip = await navigator.clipboard.readText();
       if (!clip.trim()) {
-        toast("الحافظة فارغة — انسخي المنشور من LinkedIn أولًا.", "bad");
+        toast(
+          t("الحافظة فارغة — انسخي المنشور من LinkedIn أولًا.", "The clipboard is empty — copy the post on LinkedIn first."),
+          "bad"
+        );
         return;
       }
       // A bare link is the fast path: read the post rather than storing a URL
@@ -94,7 +105,13 @@ export function LinkedInPasteDialog({
       }
       setText(clip);
     } catch {
-      toast("متصفحك لا يسمح بالقراءة من الحافظة. الصقي داخل الصندوق بـ ⌘V.", "bad");
+      toast(
+        t(
+          "متصفحك لا يسمح بالقراءة من الحافظة. الصقي داخل الصندوق بـ ⌘V.",
+          "Your browser does not allow reading the clipboard. Paste into the box with ⌘V."
+        ),
+        "bad"
+      );
     }
   };
 
@@ -108,12 +125,12 @@ export function LinkedInPasteDialog({
       }>({ text, ...(url.trim() ? { postUrl: url.trim() } : {}) });
       toast(
         r.created
-          ? "صار مسودة في مدونتك — عدّليه ثم انشريه ✓"
-          : "هذا المنشور صار مسودة من قبل؛ ها هي."
+          ? t("صار مسودة في مدونتك — عدّليه ثم انشريه ✓", "It is a draft in your blog now — edit it, then publish it ✓")
+          : t("هذا المنشور صار مسودة من قبل؛ ها هي.", "This post is already a draft; here it is.")
       );
       onDrafted(r.article.id);
     } catch (e) {
-      toast(e instanceof RpcError ? e.message : "تعذّر الحفظ.", "bad");
+      toast(e instanceof RpcError ? e.message : t("تعذّر الحفظ.", "Could not save."), "bad");
     } finally {
       setBusy(false);
     }
@@ -127,11 +144,15 @@ export function LinkedInPasteDialog({
         text,
         ...(url.trim() ? { postUrl: url.trim() } : {}),
       });
-      toast(r.added ? "حُفظ في قائمة LinkedIn ✓" : "هذا المنشور في القائمة بالفعل.");
+      toast(
+        r.added
+          ? t("حُفظ في قائمة LinkedIn ✓", "Saved to the LinkedIn list ✓")
+          : t("هذا المنشور في القائمة بالفعل.", "This post is already in the list.")
+      );
       onQueued?.();
       onClose();
     } catch (e) {
-      toast(e instanceof RpcError ? e.message : "تعذّرت الإضافة.", "bad");
+      toast(e instanceof RpcError ? e.message : t("تعذّرت الإضافة.", "Could not add it."), "bad");
     } finally {
       setBusy(false);
     }
@@ -141,8 +162,11 @@ export function LinkedInPasteDialog({
     <Dialog
       open={open}
       onClose={onClose}
-      title="منشور من LinkedIn"
-      subtitle="يُحفظ كمسودة في مدونتك. لا يراه أحد قبل أن تنشريه."
+      title={t("منشور من LinkedIn", "LinkedIn post")}
+      subtitle={t(
+        "يُحفظ كمسودة في مدونتك. لا يراه أحد قبل أن تنشريه.",
+        "Saved as a draft in your blog. Nobody sees it until you publish it."
+      )}
       width={760}
       footer={
         <>
@@ -151,36 +175,45 @@ export function LinkedInPasteDialog({
             disabled={!text.trim() || busy || fetching}
             onClick={saveAsDraft}
           >
-            {busy ? "جارٍ الحفظ…" : "احفظيه كمسودة"}
+            {busy ? t("جارٍ الحفظ…", "Saving…") : t("احفظيه كمسودة", "Save as a draft")}
           </button>
           <button className="adm-link" disabled={!text.trim() || busy} onClick={queueForLater}>
-            أو احفظيه في القائمة لوقت لاحق
+            {t("أو احفظيه في القائمة لوقت لاحق", "or keep it in the list for later")}
           </button>
           <button className="btn btn-ghost" onClick={onClose} style={{ marginInlineStart: "auto" }}>
-            إلغاء
+            {t("إلغاء", "Cancel")}
           </button>
         </>
       }
     >
       <Field
-        label="المنشور"
+        label={t("المنشور", "Post")}
         required
-        hint="على LinkedIn: «…» فوق المنشور ثم Copy link to post، والصقي الرابط هنا — أقرأ النص بنفسي. أو الصقي النص كاملًا إن فضّلتِ."
+        hint={t(
+          "على LinkedIn: «…» فوق المنشور ثم Copy link to post، والصقي الرابط هنا — أقرأ النص بنفسي. أو الصقي النص كاملًا إن فضّلتِ.",
+          "On LinkedIn: “…” above the post, then Copy link to post, and paste the link here — I read the text myself. Or paste the whole text if you prefer."
+        )}
       >
         <div className="adm-ed-bar">
           <button type="button" className="adm-ed-btn" onClick={fromClipboard}>
-            الصقي ما نسختِه
+            {t("الصقي ما نسختِه", "Paste what you copied")}
           </button>
           <span className="adm-ed-note">
-            أو الصقي داخل الصندوق مباشرة بـ <span dir="ltr">⌘V</span>
+            {t("أو الصقي داخل الصندوق مباشرة بـ", "or paste straight into the box with")}{" "}
+            <span dir="ltr">⌘V</span>
           </span>
         </div>
+        {/* dir="auto": a post can be in either language, and the box takes
+            the direction of what is pasted into it. */}
         <textarea
-          dir="rtl"
+          dir="auto"
           rows={11}
-          value={fetching ? "جارٍ قراءة المنشور من LinkedIn…" : text}
+          value={fetching ? t("جارٍ قراءة المنشور من LinkedIn…", "Reading the post from LinkedIn…") : text}
           disabled={fetching}
-          placeholder="الصقي رابط المنشور — أو المنشور كاملًا بالإيموجي والهاشتاقات."
+          placeholder={t(
+            "الصقي رابط المنشور — أو المنشور كاملًا بالإيموجي والهاشتاقات.",
+            "Paste the post’s link — or the whole post, emoji and hashtags included."
+          )}
           onChange={(e) => {
             const v = e.target.value;
             setText(v);
@@ -191,7 +224,10 @@ export function LinkedInPasteDialog({
         />
       </Field>
 
-      <Field label="رابط المنشور" hint="اختياري — يمنع حفظ المنشور نفسه مرتين.">
+      <Field
+        label={t("رابط المنشور", "Post link")}
+        hint={t("اختياري — يمنع حفظ المنشور نفسه مرتين.", "Optional — stops the same post being saved twice.")}
+      >
         <input
           dir="ltr"
           value={url}
@@ -202,20 +238,22 @@ export function LinkedInPasteDialog({
 
       {truncated && (
         <p className="adm-err" role="alert">
-          LinkedIn أعطى مقتطفًا لا المنشور كاملًا. راجعي النص أعلاه قبل الحفظ، أو انسخي
-          المنشور بنفسك والصقيه بدل الرابط.
+          {t(
+            "LinkedIn أعطى مقتطفًا لا المنشور كاملًا. راجعي النص أعلاه قبل الحفظ، أو انسخي المنشور بنفسك والصقيه بدل الرابط.",
+            "LinkedIn gave an excerpt, not the whole post. Check the text above before saving, or copy the post yourself and paste it instead of the link."
+          )}
         </p>
       )}
 
       {preview && (
         <div className="adm-li-preview">
-          <p className="adm-panel-title">هكذا سيصل إلى المدونة</p>
-          <h3>{preview.titleAr}</h3>
+          <p className="adm-panel-title">{t("هكذا سيصل إلى المدونة", "This is how it will reach the blog")}</p>
+          <h3 dir="auto">{preview.titleAr}</h3>
           <pre dir="auto">{preview.bodyAr}</pre>
           {preview.tags.length > 0 && (
             <p className="adm-item-meta">
-              {preview.tags.map((t) => (
-                <span key={t}>{t}</span>
+              {preview.tags.map((tag) => (
+                <span key={tag}>{tag}</span>
               ))}
             </p>
           )}
@@ -243,6 +281,7 @@ export function LinkedInArchiveDialog({
   toast: (m: string, kind?: "ok" | "bad") => void;
   onImported: () => void;
 }) {
+  const lang = useLang();
   const [busy, setBusy] = useState(false);
 
   const upload = async (file: File) => {
@@ -260,13 +299,18 @@ export function LinkedInArchiveDialog({
       }>({ csv });
       toast(
         r.added
-          ? `وصل ${r.added} منشورًا${r.skipped ? ` (${r.skipped} كانت عندك)` : ""} ✓`
-          : "كل المنشورات في هذا الملف موجودة عندك بالفعل."
+          ? t(
+              `وصل ${r.added} منشورًا${r.skipped ? ` (${r.skipped} كانت عندك)` : ""} ✓`,
+              `${r.added === 1 ? "1 post" : `${r.added} posts`} imported${
+                r.skipped ? ` (${r.skipped} already here)` : ""
+              } ✓`
+            )
+          : t("كل المنشورات في هذا الملف موجودة عندك بالفعل.", "Every post in this file is already here.")
       );
       onImported();
       onClose();
     } catch (e) {
-      toast(e instanceof Error ? e.message : "تعذّرت قراءة الملف.", "bad");
+      toast(e instanceof Error ? e.message : t("تعذّرت قراءة الملف.", "Could not read the file."), "bad");
     } finally {
       setBusy(false);
     }
@@ -276,31 +320,52 @@ export function LinkedInArchiveDialog({
     <Dialog
       open={open}
       onClose={onClose}
-      title="استيراد أرشيف LinkedIn"
-      subtitle="كل ما نشرتِه على LinkedIn، دفعة واحدة."
+      title={t("استيراد أرشيف LinkedIn", "Import your LinkedIn archive")}
+      subtitle={t("كل ما نشرتِه على LinkedIn، دفعة واحدة.", "Everything you have posted on LinkedIn, in one go.")}
       width={640}
       footer={
         <button className="btn btn-ghost" onClick={onClose}>
-          إغلاق
+          {t("إغلاق", "Close")}
         </button>
       }
     >
       <ol className="adm-steps-list">
         <li>
-          على LinkedIn، افتحي{" "}
+          {t("على LinkedIn، افتحي", "On LinkedIn, open")}{" "}
           <span dir="ltr">Settings &amp; Privacy → Data privacy → Get a copy of your data</span>.
         </li>
         <li>
-          اختاري <b>Posts</b> ثم اطلبي الأرشيف.
+          {lang === "en" ? (
+            <>
+              Choose <b>Posts</b>, then request the archive.
+            </>
+          ) : (
+            <>
+              اختاري <b>Posts</b> ثم اطلبي الأرشيف.
+            </>
+          )}
         </li>
-        <li>يصلك بريد فيه ملف مضغوط خلال دقائق (وقد يستغرق حتى يوم).</li>
         <li>
-          ارفعيه هنا <b>كما هو</b> — دون فكّ الضغط، ودون البحث عن ملف بداخله.
+          {t(
+            "يصلك بريد فيه ملف مضغوط خلال دقائق (وقد يستغرق حتى يوم).",
+            "An email with a zip file arrives within minutes (it can take up to a day)."
+          )}
+        </li>
+        <li>
+          {lang === "en" ? (
+            <>
+              Upload it here <b>as it is</b> — no unzipping, and no looking for a file inside it.
+            </>
+          ) : (
+            <>
+              ارفعيه هنا <b>كما هو</b> — دون فكّ الضغط، ودون البحث عن ملف بداخله.
+            </>
+          )}
         </li>
       </ol>
 
       <label className="btn btn-gold adm-li-file" style={{ marginTop: 4 }}>
-        {busy ? "جارٍ القراءة…" : "اختاري الملف الذي وصلك"}
+        {busy ? t("جارٍ القراءة…", "Reading…") : t("اختاري الملف الذي وصلك", "Choose the file you received")}
         <input
           type="file"
           accept=".zip,.csv,text/csv,application/zip"
@@ -315,9 +380,10 @@ export function LinkedInArchiveDialog({
       </label>
 
       <p className="adm-note" style={{ marginTop: 16 }}>
-        منشورات الأرشيف تصل إلى قائمة «بانتظارك»، لا إلى المدونة — لأن مئتي منشور قديم لا
-        يجب أن تصير مئتي مسودة. تختارين منها ما يستحق أن يصير مقالًا. ورفع أرشيف أحدث لاحقًا
-        يضيف الجديد فقط.
+        {t(
+          "منشورات الأرشيف تصل إلى قائمة «بانتظارك»، لا إلى المدونة — لأن مئتي منشور قديم لا يجب أن تصير مئتي مسودة. تختارين منها ما يستحق أن يصير مقالًا. ورفع أرشيف أحدث لاحقًا يضيف الجديد فقط.",
+          "Archive posts go to the “Waiting” list, not to the blog — two hundred old posts should not become two hundred drafts. You pick the ones worth turning into articles. Uploading a newer archive later adds only the new posts."
+        )}
       </p>
     </Dialog>
   );

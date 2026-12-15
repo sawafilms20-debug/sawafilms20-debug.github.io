@@ -1,9 +1,10 @@
 "use client";
+import { getLang, t } from "./i18n";
 
 /* Browser client for /api/rk.
 
    Every call is a POST with a JSON body and returns `data` or throws an
-   RpcError carrying the server's Arabic message — so a section never has to
+   RpcError carrying the server's message, in the language on screen — so a section never has to
    invent its own wording for a failure the server already explained. */
 
 export class RpcError extends Error {
@@ -67,11 +68,16 @@ export async function call<T = unknown>(
     res = await fetch(`/api/rk/${router}/${procedure}`, {
       method: "POST",
       credentials: "include",
-      headers: { "Content-Type": "application/json" },
+      // The server answers its messages in the language on screen.
+      headers: { "Content-Type": "application/json", "x-rk-lang": getLang() },
       body: JSON.stringify(input ?? {}),
     });
   } catch {
-    throw new RpcError("NETWORK", "تعذّر الاتصال بالخادم. تحققي من الشبكة.", 0);
+    throw new RpcError(
+      "NETWORK",
+      t("تعذّر الاتصال بالخادم. تحققي من الشبكة.", "Could not reach the server. Check your connection."),
+      0
+    );
   }
 
   let payload: { data?: T; error?: { code: string; message: string } } = {};
@@ -87,7 +93,7 @@ export async function call<T = unknown>(
     }
     throw new RpcError(
       payload.error?.code || "HTTP_ERROR",
-      payload.error?.message || `فشل الطلب (${res.status})`,
+      payload.error?.message || t(`فشل الطلب (${res.status})`, `Request failed (${res.status})`),
       res.status
     );
   }
@@ -126,11 +132,12 @@ export async function uploadFile(file: File, altAr?: string): Promise<UploadedAs
   const res = await fetch("/api/admin/upload", {
     method: "POST",
     credentials: "include",
+    headers: { "x-rk-lang": getLang() },
     body: form,
   });
   const payload = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new RpcError("UPLOAD", payload.error || `فشل الرفع (${res.status})`, res.status);
+    throw new RpcError("UPLOAD", payload.error || t(`فشل الرفع (${res.status})`, `Upload failed (${res.status})`), res.status);
   }
   return payload.data as UploadedAsset;
 }

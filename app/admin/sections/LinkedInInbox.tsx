@@ -5,6 +5,7 @@ import { rpc, RpcError } from "../rpc";
 import { linkedInToArticle } from "@/lib/linkedin";
 import { Dialog, EmptyState, Field, Loading, Segmented, slugify } from "../ui";
 import { LinkedInArchiveDialog, LinkedInPasteDialog } from "../LinkedInPaste";
+import { fmtDate, t, useLang } from "../i18n";
 import type { ConfirmFn } from "../types";
 
 /* LinkedIn posts, waiting to become articles.
@@ -30,16 +31,17 @@ type Post = {
 
 type Tab = "new" | "converted" | "archived";
 
-const TABS: { value: Tab; label: string }[] = [
-  { value: "new", label: "بانتظارك" },
-  { value: "converted", label: "تحوّلت إلى مقالات" },
-  { value: "archived", label: "المؤرشفة" },
+/* Labels in both languages; t() picks one where the tabs are drawn. */
+const TABS: { value: Tab; ar: string; en: string }[] = [
+  { value: "new", ar: "بانتظارك", en: "Waiting" },
+  { value: "converted", ar: "تحوّلت إلى مقالات", en: "Made into articles" },
+  { value: "archived", ar: "المؤرشفة", en: "Archived" },
 ];
 
 const isoDay = (v: string | null) => {
   if (!v) return "";
   const d = new Date(v);
-  return Number.isNaN(d.getTime()) ? "" : d.toLocaleDateString("ar", { dateStyle: "long" });
+  return Number.isNaN(d.getTime()) ? "" : fmtDate(d, { dateStyle: "long" });
 };
 
 export default function LinkedInInbox({
@@ -54,6 +56,7 @@ export default function LinkedInInbox({
   onConverted: (articleId: number) => void;
   onCountChanged: (waiting: number) => void;
 }) {
+  useLang();
   const [tab, setTab] = useState<Tab>("new");
   const [items, setItems] = useState<Post[]>([]);
   const [loading, setLoading] = useState(true);
@@ -80,7 +83,7 @@ export default function LinkedInInbox({
       })
       .catch((e: unknown) => {
         if (cancelled) return;
-        setErr(e instanceof RpcError ? e.message : "تعذّر تحميل منشورات LinkedIn.");
+        setErr(e instanceof RpcError ? e.message : t("تعذّر تحميل منشورات LinkedIn.", "Could not load the LinkedIn posts."));
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -97,10 +100,14 @@ export default function LinkedInInbox({
     setBusyId(post.id);
     try {
       await rpc.linkedin.setArchived({ id: post.id, archived });
-      toast(archived ? "أُرشِف المنشور ✓" : "أُعيد من الأرشيف ✓");
+      toast(
+        archived
+          ? t("أُرشِف المنشور ✓", "Post archived ✓")
+          : t("أُعيد من الأرشيف ✓", "Restored from the archive ✓")
+      );
       refresh();
     } catch (e) {
-      toast(e instanceof RpcError ? e.message : "تعذّر تحديث المنشور.", "bad");
+      toast(e instanceof RpcError ? e.message : t("تعذّر تحديث المنشور.", "Could not update the post."), "bad");
     } finally {
       setBusyId(null);
     }
@@ -108,8 +115,15 @@ export default function LinkedInInbox({
 
   const remove = async (post: Post) => {
     const answer = await confirm(
-      "حذف نهائي. لن يمنع شيء وصول المنشور نفسه مرة أخرى لاحقًا — الأرشفة تُبقيه وتُخفيه.",
-      { confirmLabel: "احذفيه نهائيًا", altLabel: "أرشفيه بدل الحذف", danger: true }
+      t(
+        "حذف نهائي. لن يمنع شيء وصول المنشور نفسه مرة أخرى لاحقًا — الأرشفة تُبقيه وتُخفيه.",
+        "This deletes it for good. Nothing will stop the same post from arriving again later — archiving keeps it and hides it."
+      ),
+      {
+        confirmLabel: t("احذفيه نهائيًا", "Delete for good"),
+        altLabel: t("أرشفيه بدل الحذف", "Archive it instead"),
+        danger: true,
+      }
     );
     // Only the button archives. Escape means she changed her mind, and must
     // leave the post exactly as it was.
@@ -123,7 +137,7 @@ export default function LinkedInInbox({
       await rpc.linkedin.remove({ id: post.id });
       refresh();
     } catch (e) {
-      toast(e instanceof RpcError ? e.message : "تعذّر الحذف.", "bad");
+      toast(e instanceof RpcError ? e.message : t("تعذّر الحذف.", "Could not delete it."), "bad");
     } finally {
       setBusyId(null);
     }
@@ -137,26 +151,26 @@ export default function LinkedInInbox({
   return (
     <>
       <p className="adm-note">
-        هذه قائمة انتظار، لا المدونة. المنشور الذي تلصقينه يصير مسودة في المدونة مباشرة؛
-        ما يصل إلى هنا هو ما استوردتِه من أرشيف LinkedIn، لتختاري منه ما يستحق أن يصير
-        مقالًا. (LinkedIn لا يسمح لأي موقع بقراءة منشورات حساب شخصي تلقائيًا — الوصول محجوز
-        لشركاء معتمدين.)
+        {t(
+          "هذه قائمة انتظار، لا المدونة. المنشور الذي تلصقينه يصير مسودة في المدونة مباشرة؛ ما يصل إلى هنا هو ما استوردتِه من أرشيف LinkedIn، لتختاري منه ما يستحق أن يصير مقالًا. (LinkedIn لا يسمح لأي موقع بقراءة منشورات حساب شخصي تلقائيًا — الوصول محجوز لشركاء معتمدين.)",
+          "This is a waiting list, not the blog. A post you paste becomes a draft in the blog straight away; what arrives here is what you imported from your LinkedIn archive, so you can pick the ones worth turning into articles. (LinkedIn does not let any site read a personal account’s posts automatically — that access is kept for approved partners.)"
+        )}
       </p>
 
       <div className="adm-toolbar2">
         <Segmented<Tab>
           value={tab}
-          options={TABS}
+          options={TABS.map((o) => ({ value: o.value, label: t(o.ar, o.en) }))}
           onChange={setTab}
-          ariaLabel="حالة منشورات LinkedIn"
+          ariaLabel={t("حالة منشورات LinkedIn", "LinkedIn post status")}
         />
         <button className="btn btn-gold" onClick={() => setPasteOpen(true)}>
-          ألصقي منشورًا
+          {t("ألصقي منشورًا", "Paste a post")}
         </button>
         {/* Was a section at the bottom of the paste dialog. Asked where the
             archive was, the honest answer was "inside another button". */}
         <button className="btn btn-ghost" onClick={() => setArchiveOpen(true)}>
-          استوردي أرشيف LinkedIn
+          {t("استوردي أرشيف LinkedIn", "Import your LinkedIn archive")}
         </button>
       </div>
 
@@ -167,24 +181,37 @@ export default function LinkedInInbox({
       )}
 
       {loading && !items.length ? (
-        <Loading label="جارٍ تحميل المنشورات…" />
+        <Loading label={t("جارٍ تحميل المنشورات…", "Loading posts…")} />
       ) : !items.length ? (
         tab === "new" ? (
           <EmptyState
-            title="لا منشورات بانتظارك"
-            body="المنشور الذي تلصقينه يصير مسودة في المدونة فورًا، فلا يمر من هنا. تمتلئ هذه القائمة حين ترفعين أرشيف LinkedIn — منشوراتك القديمة كلها — لتختاري منها ما يصير مقالًا."
-            actionLabel="استوردي أرشيف LinkedIn"
+            title={t("لا منشورات بانتظارك", "No posts waiting")}
+            body={t(
+              "المنشور الذي تلصقينه يصير مسودة في المدونة فورًا، فلا يمر من هنا. تمتلئ هذه القائمة حين ترفعين أرشيف LinkedIn — منشوراتك القديمة كلها — لتختاري منها ما يصير مقالًا.",
+              "A post you paste becomes a draft in the blog at once, so it never passes through here. This list fills up when you upload your LinkedIn archive — all your older posts — so you can pick the ones that become articles."
+            )}
+            actionLabel={t("استوردي أرشيف LinkedIn", "Import your LinkedIn archive")}
             onAction={() => setArchiveOpen(true)}
           />
         ) : (
           <EmptyState
-            title={tab === "converted" ? "لم يتحوّل أي منشور بعد" : "الأرشيف فارغ"}
+            title={
+              tab === "converted"
+                ? t("لم يتحوّل أي منشور بعد", "No post has become an article yet")
+                : t("الأرشيف فارغ", "The archive is empty")
+            }
             body={
               tab === "converted"
-                ? "المنشورات التي تحوّلينها إلى مقالات تظهر هنا، مع رابط إلى المقال الذي صارت إليه."
-                : "ما تؤرشفينه يبقى هنا بدل أن يُحذف — ويمكن إعادته إلى مكانه في أي وقت."
+                ? t(
+                    "المنشورات التي تحوّلينها إلى مقالات تظهر هنا، مع رابط إلى المقال الذي صارت إليه.",
+                    "Posts you turn into articles show here, with a link to the article each one became."
+                  )
+                : t(
+                    "ما تؤرشفينه يبقى هنا بدل أن يُحذف — ويمكن إعادته إلى مكانه في أي وقت.",
+                    "What you archive stays here instead of being deleted — and you can put it back at any time."
+                  )
             }
-            actionLabel="العودة إلى القائمة"
+            actionLabel={t("العودة إلى القائمة", "Back to the list")}
             onAction={() => setTab("new")}
           />
         )
@@ -195,17 +222,28 @@ export default function LinkedInInbox({
             return (
               <div className="adm-item adm-li-item" key={post.id}>
                 <div className="adm-item-main">
-                  <p className="adm-item-title">{draft.titleAr || "منشور بلا سطر أول"}</p>
+                  <p className="adm-item-title" dir="auto">
+                    {draft.titleAr || t("منشور بلا سطر أول", "Post with no first line")}
+                  </p>
                   <p className="adm-li-text" dir="auto">
                     {post.text}
                   </p>
                   <div className="adm-item-meta">
                     {post.postedAt && <span>{isoDay(post.postedAt)}</span>}
-                    <span>{post.source === "archive" ? "من الأرشيف" : "ملصق"}</span>
-                    {draft.tags.length > 0 && <span>{draft.tags.length} وسمًا</span>}
+                    <span>
+                      {post.source === "archive" ? t("من الأرشيف", "From the archive") : t("ملصق", "Pasted")}
+                    </span>
+                    {draft.tags.length > 0 && (
+                      <span>
+                        {t(
+                          `${draft.tags.length} وسمًا`,
+                          draft.tags.length === 1 ? "1 tag" : `${draft.tags.length} tags`
+                        )}
+                      </span>
+                    )}
                     {post.postUrl && (
                       <a href={post.postUrl} target="_blank" rel="noopener noreferrer">
-                        المنشور على LinkedIn ↗
+                        {t("المنشور على LinkedIn ↗", "Post on LinkedIn ↗")}
                       </a>
                     )}
                   </div>
@@ -217,7 +255,7 @@ export default function LinkedInInbox({
                       onClick={() => post.articleId && onConverted(post.articleId)}
                       disabled={!post.articleId}
                     >
-                      افتحي المقال
+                      {t("افتحي المقال", "Open the article")}
                     </button>
                   ) : (
                     <button
@@ -225,7 +263,7 @@ export default function LinkedInInbox({
                       disabled={busyId === post.id}
                       onClick={() => openConvert(post)}
                     >
-                      حوّليه إلى مقال
+                      {t("حوّليه إلى مقال", "Make it an article")}
                     </button>
                   )}
                   {/* Every row, whatever it became. A post that is already an
@@ -236,14 +274,14 @@ export default function LinkedInInbox({
                     disabled={busyId === post.id}
                     onClick={() => void setArchived(post, !post.archivedAt)}
                   >
-                    {post.archivedAt ? "إعادة من الأرشيف" : "أرشفة"}
+                    {post.archivedAt ? t("إعادة من الأرشيف", "Restore from the archive") : t("أرشفة", "Archive")}
                   </button>
                   <button
                     className="adm-link adm-danger"
                     disabled={busyId === post.id}
                     onClick={() => void remove(post)}
                   >
-                    حذف
+                    {t("حذف", "Delete")}
                   </button>
                 </div>
               </div>
@@ -303,6 +341,7 @@ function ConvertDialog({
   toast: (m: string, kind?: "ok" | "bad") => void;
   onDone: (articleId: number) => void;
 }) {
+  useLang();
   const [slug, setSlug] = useState("");
   const [title, setTitle] = useState("");
   const [busy, setBusy] = useState(false);
@@ -330,10 +369,10 @@ function ConvertDialog({
         bodyAr: draft.bodyAr,
         tags: draft.tags,
       });
-      toast("أُنشئت المسودة — عدّليها ثم انشريها ✓");
+      toast(t("أُنشئت المسودة — عدّليها ثم انشريها ✓", "Draft created — edit it, then publish it ✓"));
       onDone(r.article.id);
     } catch (e) {
-      toast(e instanceof RpcError ? e.message : "تعذّر التحويل.", "bad");
+      toast(e instanceof RpcError ? e.message : t("تعذّر التحويل.", "Could not turn it into an article."), "bad");
     } finally {
       setBusy(false);
     }
@@ -343,7 +382,7 @@ function ConvertDialog({
     <Dialog
       open={!!state}
       onClose={onClose}
-      title="تحويل المنشور إلى مقال"
+      title={t("تحويل المنشور إلى مقال", "Turn the post into an article")}
       width={720}
       footer={
         <>
@@ -352,10 +391,10 @@ function ConvertDialog({
             disabled={busy || !title.trim() || !slug.trim()}
             onClick={go}
           >
-            {busy ? "جارٍ الإنشاء…" : "أنشئي المسودة"}
+            {busy ? t("جارٍ الإنشاء…", "Creating…") : t("أنشئي المسودة", "Create the draft")}
           </button>
           <button className="btn btn-ghost" onClick={onClose}>
-            إلغاء
+            {t("إلغاء", "Cancel")}
           </button>
         </>
       }
@@ -363,28 +402,41 @@ function ConvertDialog({
       {draft && (
         <>
           <p className="adm-note">
-            سيُنشأ المقال كمسودة — لن يظهر لأحد قبل أن تراجعيه وتضغطي «نشر على الموقع».
+            {t(
+              "سيُنشأ المقال كمسودة — لن يظهر لأحد قبل أن تراجعيه وتضغطي «نشر على الموقع».",
+              "The article is created as a draft — nobody sees it until you review it and press “Publish to site”."
+            )}
           </p>
 
-          <Field label="عنوان المقال" required hint="السطر الأول من المنشور، ويمكنك تغييره.">
+          <Field
+            label={t("عنوان المقال", "Article title")}
+            required
+            hint={t("السطر الأول من المنشور، ويمكنك تغييره.", "The post’s first line. You can change it.")}
+          >
             <input dir="rtl" value={title} onChange={(e) => setTitle(e.target.value)} />
           </Field>
 
-          <Field label="الرابط" required hint={`raheeqkanjo.com/blog/${slug || "…"}/`}>
+          <Field label={t("الرابط", "Link")} required hint={`raheeqkanjo.com/blog/${slug || "…"}/`}>
             <input dir="ltr" value={slug} onChange={(e) => setSlug(e.target.value)} />
           </Field>
 
           {draft.tags.length > 0 && (
-            <Field label="الوسوم" hint="أُخذت من هاشتاقات المنشور.">
+            <Field label={t("الوسوم", "Tags")} hint={t("أُخذت من هاشتاقات المنشور.", "Taken from the post’s hashtags.")}>
               <p className="adm-item-meta">
-                {draft.tags.map((t) => (
-                  <span key={t}>{t}</span>
+                {draft.tags.map((tag) => (
+                  <span key={tag}>{tag}</span>
                 ))}
               </p>
             </Field>
           )}
 
-          <Field label="نص المقال" hint="بعد التحويل من تنسيق LinkedIn — يمكنك تعديله كاملًا بعد الإنشاء.">
+          <Field
+            label={t("نص المقال", "Article text")}
+            hint={t(
+              "بعد التحويل من تنسيق LinkedIn — يمكنك تعديله كاملًا بعد الإنشاء.",
+              "Converted from LinkedIn formatting — you can edit all of it once it is created."
+            )}
+          >
             <div className="adm-li-preview">
               <pre dir="auto">{draft.bodyAr}</pre>
             </div>

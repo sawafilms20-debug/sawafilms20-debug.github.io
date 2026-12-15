@@ -6,6 +6,7 @@ import { rpc, RpcError } from "../rpc";
 import type { SectionProps } from "../types";
 import type { HomeData } from "@/lib/rpc/routers/dashboard";
 import { EmptyState, Loading, formatDate, relativeTime } from "../ui";
+import { fmtDate, fwd, num, t, useLang } from "../i18n";
 import { SITE_URL } from "../config";
 import {
   IconArticles,
@@ -27,44 +28,37 @@ import {
 
 const TZ = "Asia/Damascus";
 
-const STATUS_LABEL: Record<string, string> = {
-  new: "جديدة",
-  read: "مقروءة",
-  replied: "تم الرد",
-  archived: "مؤرشفة",
+/* Both languages per status; t() picks one where the chip is drawn. */
+const STATUS_LABEL: Record<string, { ar: string; en: string }> = {
+  new: { ar: "جديدة", en: "New" },
+  read: { ar: "مقروءة", en: "Read" },
+  replied: { ar: "تم الرد", en: "Replied" },
+  archived: { ar: "مؤرشفة", en: "Archived" },
 };
 
-/* Western digits everywhere in the dashboard, labels included. */
-const en = (n: number) => n.toLocaleString("en");
-
 type Forms = { one: string; two: string; few: string; many: string };
+type EnForms = { one: string; other: string };
 
 /** Arabic number agreement: 1 and 2 have their own words, 3–10 take the
- *  plural, 11 and up take the singular. `#` is replaced by the figure. */
-function count(n: number, f: Forms): string {
+ *  plural, 11 and up take the singular. English: one, and the rest. `#` is
+ *  replaced by the figure, in Western digits in both languages. */
+function count(n: number, f: Forms, en: EnForms): string {
   const r = n % 100;
-  const form = n === 1 ? f.one : n === 2 ? f.two : r >= 3 && r <= 10 ? f.few : f.many;
-  return form.replace("#", en(n));
+  const ar = n === 1 ? f.one : n === 2 ? f.two : r >= 3 && r <= 10 ? f.few : f.many;
+  return t(ar, n === 1 ? en.one : en.other).replace("#", num(n));
 }
 
 const todayLabel = () =>
-  new Intl.DateTimeFormat("ar", {
-    weekday: "long",
-    day: "numeric",
-    month: "long",
-    timeZone: TZ,
-    numberingSystem: "latn",
-  }).format(new Date());
+  fmtDate(new Date(), { weekday: "long", day: "numeric", month: "long", timeZone: TZ });
 
 /* A series day is a local calendar date with no time. Formatting it at noon UTC
    keeps it on the same date in any viewer's zone. */
 const dayName = (d: string, weekday: "short" | "long") =>
-  new Intl.DateTimeFormat("ar", {
+  fmtDate(`${d}T12:00:00Z`, {
     weekday,
     ...(weekday === "long" ? { day: "numeric", month: "long" } : {}),
     timeZone: "UTC",
-    numberingSystem: "latn",
-  }).format(new Date(`${d}T12:00:00Z`));
+  });
 
 const DAY_MS = 86400_000;
 
@@ -74,9 +68,13 @@ export default function DashboardHome({
   publishNow,
   publishState,
 }: SectionProps) {
+  useLang();
   const [data, setData] = useState<HomeData | null>(null);
   const [loading, setLoading] = useState(true);
-  const [err, setErr] = useState("");
+  /* "" while the last load worked. A failed one keeps the server's own words
+     when it sent any, or null: the fallback is worded at render, so it follows
+     the language on screen. */
+  const [err, setErr] = useState<string | null>("");
   const [publishing, setPublishing] = useState(false);
   const alive = useRef(true);
   /* Only the newest request may write to the screen. A refresh pressed twice,
@@ -109,7 +107,7 @@ export default function DashboardHome({
       loadedAt.current = Date.now();
     } catch (e) {
       if (!alive.current || id !== reqId.current) return;
-      setErr(e instanceof RpcError ? e.message : "تعذّر تحميل اللوحة.");
+      setErr(e instanceof RpcError ? e.message : null);
     } finally {
       if (alive.current && id === reqId.current) setLoading(false);
     }
@@ -136,23 +134,25 @@ export default function DashboardHome({
     try {
       await publishNow();
     } catch (e) {
-      toast(e instanceof RpcError ? e.message : "تعذّر النشر.", "bad");
+      toast(e instanceof RpcError ? e.message : t("تعذّر النشر.", "Could not publish."), "bad");
     } finally {
       if (alive.current) setPublishing(false);
     }
     void load();
   };
 
+  const loadFailed = () => t("تعذّر تحميل اللوحة.", "Could not load the dashboard.");
+
   if (!data) {
     return loading ? (
-      <Loading label="جارٍ تحميل اللوحة…" />
+      <Loading label={t("جارٍ تحميل اللوحة…", "Loading the dashboard…")} />
     ) : (
       <div className="adm-panel">
         <p className="adm-err" role="alert">
-          {err || "تعذّر تحميل اللوحة."}
+          {err || loadFailed()}
         </p>
         <button className="btn btn-gold" onClick={() => void load()}>
-          إعادة المحاولة
+          {t("إعادة المحاولة", "Try again")}
         </button>
       </div>
     );
@@ -182,14 +182,22 @@ export default function DashboardHome({
       : 0;
     rows.push({
       key: "enquiries",
-      text: count(w.enquiriesAwaiting, {
-        one: "رسالة واحدة تنتظر ردّك",
-        two: "رسالتان تنتظران ردّك",
-        few: "# رسائل تنتظر ردّك",
-        many: "# رسالة تنتظر ردّك",
-      }),
+      text: count(
+        w.enquiriesAwaiting,
+        {
+          one: "رسالة واحدة تنتظر ردّك",
+          two: "رسالتان تنتظران ردّك",
+          few: "# رسائل تنتظر ردّك",
+          many: "# رسالة تنتظر ردّك",
+        },
+        { one: "1 message awaiting your reply", other: "# messages awaiting your reply" }
+      ),
       sub: w.oldestAwaitingAt
-        ? `${w.enquiriesAwaiting === 1 ? "وصلت" : "أقدمها وصلت"} ${relativeTime(w.oldestAwaitingAt)}`
+        ? `${
+            w.enquiriesAwaiting === 1
+              ? t("وصلت", "Arrived")
+              : t("أقدمها وصلت", "The oldest arrived")
+          } ${relativeTime(w.oldestAwaitingAt)}`
         : undefined,
       urgent: ageDays >= 2,
       onClick: () => goTo("enquiries", "filter:awaiting"),
@@ -199,15 +207,22 @@ export default function DashboardHome({
   if (pending > 0) {
     rows.push({
       key: "publish",
-      text: count(pending, {
-        one: "تعديل واحد لم يُنشر على الموقع بعد",
-        two: "تعديلان لم يُنشرا على الموقع بعد",
-        few: "# تعديلات لم تُنشر على الموقع بعد",
-        many: "# تعديلًا لم يُنشر على الموقع بعد",
-      }),
+      text: count(
+        pending,
+        {
+          one: "تعديل واحد لم يُنشر على الموقع بعد",
+          two: "تعديلان لم يُنشرا على الموقع بعد",
+          few: "# تعديلات لم تُنشر على الموقع بعد",
+          many: "# تعديلًا لم يُنشر على الموقع بعد",
+        },
+        {
+          one: "1 change not yet published to the site",
+          other: "# changes not yet published to the site",
+        }
+      ),
       sub: pub?.lastPublishedAt
-        ? `آخر نشر ${relativeTime(pub.lastPublishedAt)}`
-        : "لم يُسجَّل أي نشر بعد",
+        ? `${t("آخر نشر", "Last published")} ${relativeTime(pub.lastPublishedAt)}`
+        : t("لم يُسجَّل أي نشر بعد", "No publish recorded yet"),
       action: (
         <button
           type="button"
@@ -215,7 +230,7 @@ export default function DashboardHome({
           onClick={() => void runPublish()}
           disabled={publishing}
         >
-          {publishing ? "جارٍ النشر…" : "انشري الآن"}
+          {publishing ? t("جارٍ النشر…", "Publishing…") : t("انشري الآن", "Publish now")}
         </button>
       ),
     });
@@ -224,13 +239,25 @@ export default function DashboardHome({
   if (w.pendingRecommendations > 0) {
     rows.push({
       key: "recommendations",
-      text: count(w.pendingRecommendations, {
-        one: "توصية جديدة تنتظر مراجعتك",
-        two: "توصيتان جديدتان تنتظران مراجعتك",
-        few: "# توصيات جديدة تنتظر مراجعتك",
-        many: "# توصية جديدة تنتظر مراجعتك",
-      }),
-      sub: "راجعيها قبل أن تظهر على الموقع",
+      text: count(
+        w.pendingRecommendations,
+        {
+          one: "توصية جديدة تنتظر مراجعتك",
+          two: "توصيتان جديدتان تنتظران مراجعتك",
+          few: "# توصيات جديدة تنتظر مراجعتك",
+          many: "# توصية جديدة تنتظر مراجعتك",
+        },
+        {
+          one: "1 new testimonial awaiting your review",
+          other: "# new testimonials awaiting your review",
+        }
+      ),
+      sub: t(
+        "راجعيها قبل أن تظهر على الموقع",
+        w.pendingRecommendations === 1
+          ? "Review it before it appears on the site"
+          : "Review them before they appear on the site"
+      ),
       onClick: () => goTo("testimonials"),
     });
   }
@@ -238,12 +265,19 @@ export default function DashboardHome({
   if (w.linkedinNew > 0) {
     rows.push({
       key: "linkedin",
-      text: count(w.linkedinNew, {
-        one: "منشور واحد من LinkedIn جاهز ليصبح مقالًا",
-        two: "منشوران من LinkedIn جاهزان ليصبحا مقالين",
-        few: "# منشورات من LinkedIn جاهزة لتصبح مقالات",
-        many: "# منشورًا من LinkedIn جاهزة لتصبح مقالات",
-      }),
+      text: count(
+        w.linkedinNew,
+        {
+          one: "منشور واحد من LinkedIn جاهز ليصبح مقالًا",
+          two: "منشوران من LinkedIn جاهزان ليصبحا مقالين",
+          few: "# منشورات من LinkedIn جاهزة لتصبح مقالات",
+          many: "# منشورًا من LinkedIn جاهزة لتصبح مقالات",
+        },
+        {
+          one: "1 LinkedIn post ready to become an article",
+          other: "# LinkedIn posts ready to become articles",
+        }
+      ),
       onClick: () => goTo("articles", "linkedin"),
     });
   }
@@ -251,12 +285,16 @@ export default function DashboardHome({
   if (w.drafts > 0) {
     rows.push({
       key: "drafts",
-      text: count(w.drafts, {
-        one: "مسودة واحدة لم تُنشر",
-        two: "مسودتان لم تُنشرا",
-        few: "# مسودات لم تُنشر",
-        many: "# مسودة لم تُنشر",
-      }),
+      text: count(
+        w.drafts,
+        {
+          one: "مسودة واحدة لم تُنشر",
+          two: "مسودتان لم تُنشرا",
+          few: "# مسودات لم تُنشر",
+          many: "# مسودة لم تُنشر",
+        },
+        { one: "1 unpublished draft", other: "# unpublished drafts" }
+      ),
       onClick: () => goTo("articles", "filter:draft"),
     });
   }
@@ -264,27 +302,40 @@ export default function DashboardHome({
   if (w.scheduled > 0) {
     rows.push({
       key: "scheduled",
-      text: count(w.scheduled, {
-        one: "مقال واحد مجدول للنشر",
-        two: "مقالان مجدولان للنشر",
-        few: "# مقالات مجدولة للنشر",
-        many: "# مقالًا مجدولًا للنشر",
-      }),
-      sub: w.nextScheduledAt ? `الأقرب: ${formatDate(w.nextScheduledAt)}` : undefined,
+      text: count(
+        w.scheduled,
+        {
+          one: "مقال واحد مجدول للنشر",
+          two: "مقالان مجدولان للنشر",
+          few: "# مقالات مجدولة للنشر",
+          many: "# مقالًا مجدولًا للنشر",
+        },
+        {
+          one: "1 article scheduled for publishing",
+          other: "# articles scheduled for publishing",
+        }
+      ),
+      sub: w.nextScheduledAt
+        ? `${t("الأقرب:", "Next:")} ${formatDate(w.nextScheduledAt)}`
+        : undefined,
       onClick: () => goTo("articles", "filter:scheduled"),
     });
   }
 
-  // Unknown is not the same as nothing: a failed count must not say «لا شيء».
-  const waitingUnknown = failed.has("counts");
+  /* Unknown is not the same as nothing: a failed count must not say «لا شيء»,
+     and neither must an unpublished-changes count that never arrived. */
+  const waitingUnknown = failed.has("counts") || (!publishState && failed.has("publish"));
 
   const waitingPanel = (
     <section className="adm-panel home-wait" aria-labelledby="home-wait-title">
       <div className="adm-panel-head">
-        <h2 id="home-wait-title">ما ينتظرك</h2>
+        <h2 id="home-wait-title">{t("ما ينتظرك", "Waiting for you")}</h2>
       </div>
       {waitingUnknown ? (
-        <PartError onRetry={() => void load()} text="تعذّر التحقق مما ينتظرك." />
+        <PartError
+          onRetry={() => void load()}
+          text={t("تعذّر التحقق مما ينتظرك.", "Could not check what is waiting for you.")}
+        />
       ) : rows.length ? (
         <ul className="home-wait-list">
           {rows.map((r) => (
@@ -297,7 +348,7 @@ export default function DashboardHome({
                 >
                   <WaitText text={r.text} sub={r.sub} />
                   <span className="home-wait-go" aria-hidden="true">
-                    ←
+                    {fwd()}
                   </span>
                 </button>
               ) : (
@@ -311,23 +362,28 @@ export default function DashboardHome({
         </ul>
       ) : (
         <p className="home-done">
-          <b>لا شيء ينتظرك ✓</b>
-          <span>كل رسالة مُجابة، وكل تعديل منشور على الموقع.</span>
+          <b>{t("لا شيء ينتظرك ✓", "Nothing is waiting for you ✓")}</b>
+          <span>
+            {t(
+              "كل رسالة مُجابة، وكل تعديل منشور على الموقع.",
+              "Every message has a reply, and every change is on the site."
+            )}
+          </span>
         </p>
       )}
       <div className="home-quick">
         <button type="button" className="btn btn-ghost" onClick={() => goTo("articles", "new")}>
-          مقال جديد
+          {t("مقال جديد", "New article")}
         </button>
         <button
           type="button"
           className="btn btn-ghost"
           onClick={() => goTo("articles", "linkedin-paste")}
         >
-          لصق منشور من LinkedIn
+          {t("لصق منشور من LinkedIn", "Paste a LinkedIn post")}
         </button>
         <a className="btn btn-ghost" href={SITE_URL} target="_blank" rel="noopener noreferrer">
-          عرض الموقع ↗
+          {t("عرض الموقع ↗", "View site ↗")}
         </a>
       </div>
     </section>
@@ -347,22 +403,25 @@ export default function DashboardHome({
           <p className="adm-panel-title">
             {dayName(wk.from, "long")} – {dayName(wk.to, "long")}
           </p>
-          <h2 id="home-week-title">آخر 7 أيام</h2>
+          <h2 id="home-week-title">{t("آخر 7 أيام", "Last 7 days")}</h2>
         </div>
         <button className="adm-link" onClick={() => goTo("analytics")}>
-          كل أرقام الزيارات ←
+          {t("كل أرقام الزيارات", "Full analytics")} {fwd()}
         </button>
       </div>
       {weekFailed ? (
-        <PartError onRetry={() => void load()} text="تعذّر تحميل أرقام الزيارات." />
+        <PartError
+          onRetry={() => void load()}
+          text={t("تعذّر تحميل أرقام الزيارات.", "Could not load the traffic figures.")}
+        />
       ) : (
         <>
           <div className="home-kpis">
-            <Kpi label="مشاهدات" cur={wk.current.views} prev={wk.previous.views} />
-            <Kpi label="زوّار" cur={wk.current.visitors} prev={wk.previous.visitors} />
-            <Kpi label="جلسات" cur={wk.current.sessions} prev={wk.previous.sessions} />
+            <Kpi label={t("مشاهدات", "Views")} cur={wk.current.views} prev={wk.previous.views} />
+            <Kpi label={t("زوّار", "Visitors")} cur={wk.current.visitors} prev={wk.previous.visitors} />
+            <Kpi label={t("جلسات", "Sessions")} cur={wk.current.sessions} prev={wk.previous.sessions} />
             <Kpi
-              label="رسائل وصلت"
+              label={t("رسائل وصلت", "Messages received")}
               cur={wk.current.enquiries}
               prev={wk.previous.enquiries}
               onClick={() => goTo("enquiries")}
@@ -370,13 +429,20 @@ export default function DashboardHome({
           </div>
           {quietWeek ? (
             <p className="home-note">
-              لا زيارات مسجّلة في آخر أسبوعين بعد. تظهر الأرقام هنا تلقائيًا مع أول زائر للموقع
-              المنشور.
+              {t(
+                "لا زيارات مسجّلة في آخر أسبوعين بعد. تظهر الأرقام هنا تلقائيًا مع أول زائر للموقع المنشور.",
+                "No visits recorded in the last two weeks yet. The figures appear here automatically once the published site has its first visitor."
+              )}
             </p>
           ) : (
             <Sparkline series={wk.series} />
           )}
-          <p className="home-note">التغيّر مقارنةً بالأيام السبعة التي قبلها، بتوقيت دمشق.</p>
+          <p className="home-note">
+            {t(
+              "التغيّر مقارنةً بالأيام السبعة التي قبلها، بتوقيت دمشق.",
+              "Change compared with the previous seven days, Damascus time."
+            )}
+          </p>
         </>
       )}
     </section>
@@ -387,45 +453,54 @@ export default function DashboardHome({
   const enquiriesPanel = (
     <section className="adm-panel home-flat">
       <div className="adm-panel-head">
-        <h2>أحدث الرسائل</h2>
+        <h2>{t("أحدث الرسائل", "Latest messages")}</h2>
         <button className="adm-link" onClick={() => goTo("enquiries")}>
-          كل الرسائل ←
+          {t("كل الرسائل", "All messages")} {fwd()}
         </button>
       </div>
       {failed.has("recent") ? (
-        <PartError onRetry={() => void load()} text="تعذّر تحميل الرسائل." />
+        <PartError
+          onRetry={() => void load()}
+          text={t("تعذّر تحميل الرسائل.", "Could not load the messages.")}
+        />
       ) : data.recentEnquiries.length ? (
         <ul className="home-rows">
-          {data.recentEnquiries.map((e) => (
-            <li key={e.id}>
-              <button
-                type="button"
-                className="home-row"
-                onClick={() => goTo("enquiries", `open:${e.id}`)}
-              >
-                <span className="home-row-main">
-                  <span className="home-row-title" dir="auto">
-                    {e.name}
+          {data.recentEnquiries.map((e) => {
+            const status = STATUS_LABEL[e.status];
+            return (
+              <li key={e.id}>
+                <button
+                  type="button"
+                  className="home-row"
+                  onClick={() => goTo("enquiries", `open:${e.id}`)}
+                >
+                  <span className="home-row-main">
+                    <span className="home-row-title" dir="auto">
+                      {e.name}
+                    </span>
+                    <span className="home-row-sub" dir="auto">
+                      {e.message}
+                    </span>
                   </span>
-                  <span className="home-row-sub" dir="auto">
-                    {e.message}
+                  <span className="home-row-side">
+                    <span className={`adm-chip ${status ? e.status : ""}`}>
+                      {status ? t(status.ar, status.en) : e.status}
+                    </span>
+                    <span className="home-row-meta">{relativeTime(e.createdAt)}</span>
                   </span>
-                </span>
-                <span className="home-row-side">
-                  <span className={`adm-chip ${STATUS_LABEL[e.status] ? e.status : ""}`}>
-                    {STATUS_LABEL[e.status] || e.status}
-                  </span>
-                  <span className="home-row-meta">{relativeTime(e.createdAt)}</span>
-                </span>
-              </button>
-            </li>
-          ))}
+                </button>
+              </li>
+            );
+          })}
         </ul>
       ) : (
         <EmptyState
-          title="لا رسائل بعد"
-          body="كل رسالة تصل من نموذج التواصل على الموقع تظهر هنا، ومن الصندوق تردّين عليها وتؤرشفينها."
-          actionLabel="فتح صندوق الرسائل"
+          title={t("لا رسائل بعد", "No messages yet")}
+          body={t(
+            "كل رسالة تصل من نموذج التواصل على الموقع تظهر هنا، ومن الصندوق تردّين عليها وتؤرشفينها.",
+            "Every message from the site's contact form appears here, and you reply to it and archive it from the inbox."
+          )}
+          actionLabel={t("فتح صندوق الرسائل", "Open the inbox")}
           onAction={() => goTo("enquiries")}
         />
       )}
@@ -435,10 +510,13 @@ export default function DashboardHome({
   const activityPanel = (
     <section className="adm-panel home-flat">
       <div className="adm-panel-head">
-        <h2>آخر النشاط</h2>
+        <h2>{t("آخر النشاط", "Recent activity")}</h2>
       </div>
       {failed.has("activity") ? (
-        <PartError onRetry={() => void load()} text="تعذّر تحميل آخر النشاط." />
+        <PartError
+          onRetry={() => void load()}
+          text={t("تعذّر تحميل آخر النشاط.", "Could not load recent activity.")}
+        />
       ) : data.activity.length ? (
         <ul className="home-feed">
           {data.activity.map((a) => {
@@ -473,7 +551,10 @@ export default function DashboardHome({
         </ul>
       ) : (
         <p className="home-note">
-          هنا يظهر كل جديد: رسالة وصلت، مشترك في النشرة، توصية، أو مقال نُشر.
+          {t(
+            "هنا يظهر كل جديد: رسالة وصلت، مشترك في النشرة، توصية، أو مقال نُشر.",
+            "Everything new shows up here: a message received, a newsletter subscriber, a testimonial, or a published article."
+          )}
         </p>
       )}
     </section>
@@ -482,9 +563,9 @@ export default function DashboardHome({
   const scheduledPanel = data.scheduledArticles.length ? (
     <section className="adm-panel home-flat">
       <div className="adm-panel-head">
-        <h2>مجدولة للنشر</h2>
+        <h2>{t("مجدولة للنشر", "Scheduled for publishing")}</h2>
         <button className="adm-link" onClick={() => goTo("articles", "filter:scheduled")}>
-          كل المجدولة ←
+          {t("كل المجدولة", "All scheduled")} {fwd()}
         </button>
       </div>
       <ul className="home-rows">
@@ -507,7 +588,7 @@ export default function DashboardHome({
                 </span>
                 <span className="home-row-side">
                   <span className="adm-chip scheduled">
-                    {due ? "حان موعده" : formatDate(a.scheduledAt)}
+                    {due ? t("حان موعده", "Due now") : formatDate(a.scheduledAt)}
                   </span>
                 </span>
               </button>
@@ -523,9 +604,9 @@ export default function DashboardHome({
     top && !failed.has("top") ? (
       <section className="adm-panel home-flat home-top">
         <div className="adm-panel-head">
-          <h2>الأكثر قراءة هذا الأسبوع</h2>
+          <h2>{t("الأكثر قراءة هذا الأسبوع", "Most read this week")}</h2>
           <button className="adm-link" onClick={() => goTo("analytics")}>
-            كل المقالات ←
+            {t("كل المقالات", "All articles")} {fwd()}
           </button>
         </div>
         {top.id ? (
@@ -544,10 +625,10 @@ export default function DashboardHome({
         )}
         <p className="home-top-figs">
           <span>
-            <b>{en(top.views)}</b> مشاهدة
+            <b>{num(top.views)}</b> {t("مشاهدة", top.views === 1 ? "view" : "views")}
           </span>
           <span>
-            <b>{en(top.readers)}</b> قارئ
+            <b>{num(top.readers)}</b> {t("قارئ", top.readers === 1 ? "reader" : "readers")}
           </span>
         </p>
       </section>
@@ -558,37 +639,44 @@ export default function DashboardHome({
       <p className="home-health">
         <IconBug className="home-health-icon" />
         <span>
-          {count(data.openErrors, {
-            one: "في الموقع خطأ واحد لم يُراجَع بعد.",
-            two: "في الموقع خطآن لم يُراجَعا بعد.",
-            few: "في الموقع # أخطاء لم تُراجَع بعد.",
-            many: "في الموقع # خطأً لم يُراجَع بعد.",
-          })}
+          {count(
+            data.openErrors,
+            {
+              one: "في الموقع خطأ واحد لم يُراجَع بعد.",
+              two: "في الموقع خطآن لم يُراجَعا بعد.",
+              few: "في الموقع # أخطاء لم تُراجَع بعد.",
+              many: "في الموقع # خطأً لم يُراجَع بعد.",
+            },
+            {
+              one: "1 error on the site has not been reviewed yet.",
+              other: "# errors on the site have not been reviewed yet.",
+            }
+          )}
         </span>
         <button className="adm-link" onClick={() => goTo("errorLog")}>
-          سجل الأخطاء ←
+          {t("سجل الأخطاء", "Error log")} {fwd()}
         </button>
       </p>
     ) : null;
 
-  const lower = [scheduledPanel, topPanel].filter(Boolean);
 
   return (
     <div className={`home ${loading ? "is-loading" : ""}`} aria-busy={loading}>
       <div className="home-head">
         <p className="home-today">{todayLabel()}</p>
         {loading ? (
-          <span className="adm-muted home-head-status">جارٍ التحديث…</span>
+          <span className="adm-muted home-head-status">{t("جارٍ التحديث…", "Refreshing…")}</span>
         ) : (
           <button className="adm-link" onClick={() => void load()}>
-            تحديث
+            {t("تحديث", "Refresh")}
           </button>
         )}
       </div>
 
-      {err && (
+      {err !== "" && (
         <p className="adm-err" role="alert">
-          {err} تُعرض آخر أرقام وصلت.
+          {err ?? loadFailed()}{" "}
+          {t("تُعرض آخر أرقام وصلت.", "Showing the last figures received.")}
         </p>
       )}
 
@@ -600,10 +688,16 @@ export default function DashboardHome({
         {activityPanel}
       </div>
 
-      {lower.length === 2 ? (
-        <div className="adm-grid-2 home-grid">{lower}</div>
+      {scheduledPanel && topPanel ? (
+        <div className="adm-grid-2 home-grid">
+          {scheduledPanel}
+          {topPanel}
+        </div>
       ) : (
-        lower
+        <>
+          {scheduledPanel}
+          {topPanel}
+        </>
       )}
 
       {errorsLine}
@@ -623,39 +717,50 @@ function WaitText({ text, sub }: { text: string; sub?: string }) {
 }
 
 function PartError({ text, onRetry }: { text: string; onRetry: () => void }) {
+  useLang();
   return (
     <p className="home-part-err" role="alert">
       {text}{" "}
       <button className="adm-link" onClick={onRetry}>
-        إعادة المحاولة
+        {t("إعادة المحاولة", "Try again")}
       </button>
     </p>
   );
 }
 
 function Delta({ cur, prev }: { cur: number; prev: number }) {
+  useLang();
   if (cur === 0 && prev === 0) {
-    return <span className="home-delta flat">لا شيء بعد</span>;
+    return <span className="home-delta flat">{t("لا شيء بعد", "None yet")}</span>;
   }
   if (prev === 0) {
     return (
-      <span className="home-delta up" aria-label="جديد، لا شيء في الأيام السبعة السابقة">
-        جديد
+      <span
+        className="home-delta up"
+        aria-label={t(
+          "جديد، لا شيء في الأيام السبعة السابقة",
+          "New, none in the previous seven days"
+        )}
+      >
+        {t("جديد", "New")}
       </span>
     );
   }
   const pct = Math.round(((cur - prev) / prev) * 100);
-  if (pct === 0) return <span className="home-delta flat">كما كان</span>;
+  if (pct === 0) return <span className="home-delta flat">{t("كما كان", "No change")}</span>;
   const up = pct > 0;
   return (
     <span
       className={`home-delta ${up ? "up" : "down"}`}
-      aria-label={`${up ? "زيادة" : "انخفاض"} ${Math.abs(pct)}% عن الأيام السبعة السابقة`}
+      aria-label={t(
+        `${up ? "زيادة" : "انخفاض"} ${Math.abs(pct)}% عن الأيام السبعة السابقة`,
+        `${up ? "Up" : "Down"} ${Math.abs(pct)}% from the previous seven days`
+      )}
     >
       {/* The arrow carries the direction, so colour is never the only signal. */}
       <span aria-hidden="true">{up ? "▲" : "▼"}</span>{" "}
       <span dir="ltr" aria-hidden="true">
-        {en(Math.abs(pct))}%
+        {num(Math.abs(pct))}%
       </span>
     </span>
   );
@@ -672,12 +777,13 @@ function Kpi({
   prev: number;
   onClick?: () => void;
 }) {
-  const figure = <span className="home-kpi-num">{en(cur)}</span>;
+  useLang();
+  const figure = <span className="home-kpi-num">{num(cur)}</span>;
   return (
     <div className="home-kpi">
       <span className="home-kpi-label">{label}</span>
       {onClick ? (
-        <button type="button" className="home-kpi-btn" onClick={onClick} aria-label={`${en(cur)} ${label}`}>
+        <button type="button" className="home-kpi-btn" onClick={onClick} aria-label={`${num(cur)} ${label}`}>
           {figure}
         </button>
       ) : (
@@ -685,7 +791,9 @@ function Kpi({
       )}
       <span className="home-kpi-foot">
         <Delta cur={cur} prev={prev} />
-        <span className="home-kpi-prev">مقابل {en(prev)}</span>
+        <span className="home-kpi-prev">
+          {t("مقابل", "vs")} {num(prev)}
+        </span>
       </span>
     </div>
   );
@@ -696,6 +804,7 @@ function Kpi({
    at the centre of its day's column, so the dots line up with the labels
    under them at any card width. */
 function Sparkline({ series }: { series: HomeData["week"]["series"] }) {
+  const lang = useLang();
   const n = series.length;
   if (!n) return null;
   const max = Math.max(1, ...series.map((s) => s.views));
@@ -709,14 +818,23 @@ function Sparkline({ series }: { series: HomeData["week"]["series"] }) {
   const line = pts.map((p, i) => `${i ? "L" : "M"}${p.x.toFixed(2)},${p.y.toFixed(2)}`).join(" ");
   const area = `${line} L${pts[n - 1].x.toFixed(2)},100 L${pts[0].x.toFixed(2)},100 Z`;
   const cols = { gridTemplateColumns: `repeat(${n}, minmax(0, 1fr))` };
+  // Read aloud as one sentence. In English the count follows a comma, so
+  // "9 December 12" is not heard as a date.
+  const spoken = series
+    .map((s) => {
+      const day = dayName(s.d, "long");
+      return t(
+        `${day} ${num(s.views)}`,
+        `${day}, ${num(s.views)} ${s.views === 1 ? "view" : "views"}`
+      );
+    })
+    .join(t("، ", "; "));
 
   return (
     <figure
       className="home-spark"
       dir="ltr"
-      aria-label={`المشاهدات يومًا بيوم: ${series
-        .map((s) => `${dayName(s.d, "long")} ${en(s.views)}`)
-        .join("، ")}`}
+      aria-label={`${t("المشاهدات يومًا بيوم", "Views day by day")}: ${spoken}`}
     >
       <div className="home-spark-plot" aria-hidden="true">
         <svg viewBox="0 0 100 100" preserveAspectRatio="none">
@@ -733,10 +851,18 @@ function Sparkline({ series }: { series: HomeData["week"]["series"] }) {
       </div>
       <ol className="home-spark-days" style={cols} aria-hidden="true">
         {pts.map((p, i) => (
-          <li key={p.s.d} title={`${dayName(p.s.d, "long")}: ${en(p.s.views)} مشاهدة`}>
-            <span className="home-spark-n">{en(p.s.views)}</span>
-            <span className="home-spark-d" dir="rtl">
-              {i === n - 1 ? "اليوم" : dayName(p.s.d, "short")}
+          <li
+            key={p.s.d}
+            title={`${dayName(p.s.d, "long")}: ${num(p.s.views)} ${t(
+              "مشاهدة",
+              p.s.views === 1 ? "view" : "views"
+            )}`}
+          >
+            <span className="home-spark-n">{num(p.s.views)}</span>
+            {/* The chart runs left to right in both languages; the day's name
+                is set in the language's own direction. */}
+            <span className="home-spark-d" dir={lang === "ar" ? "rtl" : "ltr"}>
+              {i === n - 1 ? t("اليوم", "Today") : dayName(p.s.d, "short")}
             </span>
           </li>
         ))}
@@ -750,22 +876,36 @@ type Activity = HomeData["activity"][number];
 function activityItem(a: Activity): { icon: ReactNode; text: string; sub?: string } {
   switch (a.kind) {
     case "enquiry":
-      return { icon: <IconLeads />, text: `رسالة من ${a.label}` };
+      return { icon: <IconLeads />, text: t(`رسالة من ${a.label}`, `Message from ${a.label}`) };
     case "subscriber":
       return {
         icon: <IconNewsletter />,
-        text: a.label ? `اشتراك جديد في النشرة: ${a.label}` : "اشتراك جديد في النشرة",
+        text: a.label
+          ? t(`اشتراك جديد في النشرة: ${a.label}`, `New newsletter subscriber: ${a.label}`)
+          : t("اشتراك جديد في النشرة", "New newsletter subscriber"),
       };
     case "recommendation":
-      return { icon: <IconTestimonials />, text: `توصية جديدة من ${a.label}` };
+      return {
+        icon: <IconTestimonials />,
+        text: t(`توصية جديدة من ${a.label}`, `New testimonial from ${a.label}`),
+      };
     case "article":
-      return { icon: <IconArticles />, text: `نُشر مقال: ${a.label}` };
+      return { icon: <IconArticles />, text: t(`نُشر مقال: ${a.label}`, `Article published: ${a.label}`) };
     case "publish": {
       const m = a.meta;
       return {
         icon: <IconPublish />,
-        text: m?.auto ? "نُشر الموقع تلقائيًا" : "نُشر الموقع",
-        sub: m ? `${en(m.articles)} مقال، ${en(m.overrides)} تعديل نصّي` : undefined,
+        text: m?.auto
+          ? t("نُشر الموقع تلقائيًا", "Site published automatically")
+          : t("نُشر الموقع", "Site published"),
+        sub: m
+          ? t(
+              `${num(m.articles)} مقال، ${num(m.overrides)} تعديل نصّي`,
+              `${num(m.articles)} ${m.articles === 1 ? "article" : "articles"}, ${num(m.overrides)} ${
+                m.overrides === 1 ? "text edit" : "text edits"
+              }`
+            )
+          : undefined,
       };
     }
   }

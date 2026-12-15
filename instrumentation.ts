@@ -7,57 +7,14 @@
    Railway runs `next start` as one long-lived process, so a timer here needs no
    cron service.
 
-   Off unless both the database and the GitHub token are configured, never
-   during `next build`, and never under `next dev`: a laptop with the real token
-   in its environment must not commit to the live site on its own.
-   RK_SCHEDULER=off turns it off anywhere. */
+   The timer and its guards live in lib/scheduler.ts. */
 
-const EVERY_MS = 5 * 60 * 1000;
-// Let start-up (migrations, the first requests) settle before the first tick.
-const FIRST_TICK_MS = 60 * 1000;
-// After a failed publish, wait before trying again rather than hitting GitHub
-// every five minutes with a run that is going to fail the same way.
-const BACKOFF_MS = 30 * 60 * 1000;
-
-declare global {
-  // eslint-disable-next-line no-var
-  var _rkSchedulerStarted: boolean | undefined;
-}
-
+/* Only a literal NEXT_RUNTIME check inside an if-block lets webpack drop the
+   import from the edge build. An early `return` does not: the edge compile then
+   tries to resolve pg, fs and crypto and the dev server answers 500. */
 export async function register() {
-  if (process.env.NEXT_RUNTIME !== "nodejs") return;
-  if (process.env.NEXT_PHASE === "phase-production-build") return;
-  if (process.env.NODE_ENV !== "production") return;
-  if (process.env.RK_SCHEDULER === "off") return;
-  if (!process.env.DATABASE_URL || !process.env.GITHUB_TOKEN) return;
-  if (globalThis._rkSchedulerStarted) return;
-  globalThis._rkSchedulerStarted = true;
-
-  const { autoPublishDue } = await import("./lib/publish");
-  const { recordError } = await import("./lib/errorLog");
-
-  let running = false;
-  let pausedUntil = 0;
-
-  const tick = async () => {
-    if (running || Date.now() < pausedUntil) return;
-    running = true;
-    try {
-      await autoPublishDue();
-    } catch (e) {
-      pausedUntil = Date.now() + BACKOFF_MS;
-      await recordError(
-        `النشر التلقائي للمقالات المجدولة تعذّر: ${e instanceof Error ? e.message : String(e)}`,
-        e instanceof Error ? e.stack : undefined,
-        "scheduler"
-      );
-    } finally {
-      running = false;
-    }
-  };
-
-  setTimeout(() => {
-    void tick();
-    setInterval(() => void tick(), EVERY_MS).unref?.();
-  }, FIRST_TICK_MS).unref?.();
+  if (process.env.NEXT_RUNTIME === "nodejs") {
+    const { startScheduler } = await import("./lib/scheduler");
+    await startScheduler();
+  }
 }

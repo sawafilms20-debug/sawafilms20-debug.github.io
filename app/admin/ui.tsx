@@ -14,6 +14,7 @@ import {
 import { createPortal } from "react-dom";
 import { IconChevron, IconClose, IconDrag, IconSearch } from "./icons";
 import type { ConfirmAnswer } from "./types";
+import { fmtDate, plural, relTime, t } from "./i18n";
 
 /* Shared dashboard primitives.
 
@@ -209,7 +210,7 @@ export function Dialog({
             type="button"
             className="adm-icon-btn"
             onClick={() => closeRef.current()}
-            aria-label="إغلاق"
+            aria-label={t("إغلاق", "Close")}
           >
             <IconClose />
           </button>
@@ -255,8 +256,8 @@ export function useConfirm() {
       new Promise<ConfirmAnswer>((resolve) =>
         setState({
           message,
-          confirmLabel: opts?.confirmLabel || "تأكيد",
-          cancelLabel: opts?.cancelLabel || "إلغاء",
+          confirmLabel: opts?.confirmLabel || t("تأكيد", "Confirm"),
+          cancelLabel: opts?.cancelLabel || t("إلغاء", "Cancel"),
           altLabel: opts?.altLabel || null,
           danger: opts?.danger ?? true,
           resolve,
@@ -269,7 +270,7 @@ export function useConfirm() {
     <Dialog
       open
       width={460}
-      title="تأكيد"
+      title={t("تأكيد", "Confirm")}
       /* Escape, the ✕ and the backdrop all mean cancel — never the alternative
          action, however convenient that would have been to wire up. */
       onClose={() => {
@@ -322,9 +323,14 @@ export function useConfirm() {
 /** The one question every editor asks before throwing typing away. */
 export function confirmDiscard(
   confirm: (message: string, opts?: { confirmLabel?: string; danger?: boolean }) => Promise<ConfirmAnswer>,
-  message = "لديك تعديلات لم تُحفظ بعد. هل تغلقين وتتركينها؟"
+  message = t(
+    "لديك تعديلات لم تُحفظ بعد. هل تغلقين وتتركينها؟",
+    "You have unsaved changes. Close and discard them?"
+  )
 ): Promise<boolean> {
-  return confirm(message, { confirmLabel: "أغلقي دون حفظ", danger: true }).then((a) => a === true);
+  return confirm(message, { confirmLabel: t("أغلقي دون حفظ", "Discard changes"), danger: true }).then(
+    (a) => a === true
+  );
 }
 
 const unsavedOwners = new Set<symbol>();
@@ -369,7 +375,9 @@ export function useDraft<D>() {
   return { draft, setDraft, open, dirty };
 }
 
-/** Arabic counts one, two, three-to-ten and eleven-plus differently. */
+/** Arabic counts one, two, three-to-ten and eleven-plus differently.
+ *  Arabic only: for words on screen use `plural` from ./i18n, which also
+ *  carries the English. */
 export function arabicCount(
   n: number,
   forms: { one: string; two: string; few: string; many: string }
@@ -382,10 +390,11 @@ export function arabicCount(
 
 /** "3 تعديلات لم تُحفظ بعد" — the same words on every screen. */
 export function unsavedLabel(n: number): string {
-  if (n === 1) return "تعديل واحد لم يُحفظ بعد";
-  if (n === 2) return "تعديلان لم يُحفظا بعد";
-  if (n <= 10) return `${n} تعديلات لم تُحفظ بعد`;
-  return `${n} تعديلًا لم يُحفظ بعد`;
+  return plural(
+    n,
+    { one: "تعديل واحد لم يُحفظ بعد", two: "تعديلان لم يُحفظا بعد", few: "# تعديلات لم تُحفظ بعد", many: "# تعديلًا لم يُحفظ بعد" },
+    { one: "1 unsaved change", other: "# unsaved changes" }
+  );
 }
 
 /** Moves the caret to the first field marked invalid, after React has drawn it. */
@@ -530,7 +539,7 @@ export function BilingualField({
       {showEn ? (
         <label className="adm-field adm-field-en" htmlFor={`${id}-en`}>
           <span className="adm-field-label adm-field-label-soft">
-            {label} — الترجمة الإنجليزية (اختيارية)
+            {label} — {t("الترجمة الإنجليزية (اختيارية)", "English version (optional)")}
           </span>
           {multiline ? (
             <textarea
@@ -551,7 +560,7 @@ export function BilingualField({
         </label>
       ) : (
         <button type="button" className="adm-link adm-add-en" onClick={() => setShowEn(true)}>
-          + إضافة ترجمة إنجليزية
+          {t("+ إضافة ترجمة إنجليزية", "+ Add an English version")}
         </button>
       )}
     </div>
@@ -589,7 +598,7 @@ export function Toggle({
 export function Toolbar({
   search,
   onSearch,
-  placeholder = "بحث…",
+  placeholder = t("بحث…", "Search…"),
   children,
 }: {
   search?: string;
@@ -663,13 +672,13 @@ export function Pagination({
   /* In RTL «السابق» is the rightmost button, so its chevron points right —
      outward, the way the page turns — and «التالي» points left. */
   return (
-    <div className="adm-pagination" role="navigation" aria-label="الصفحات">
+    <div className="adm-pagination" role="navigation" aria-label={t("الصفحات", "Pages")}>
       <button
         type="button"
         className="adm-icon-btn"
         disabled={page <= 1}
         onClick={() => onPage(page - 1)}
-        aria-label="الصفحة السابقة"
+        aria-label={t("الصفحة السابقة", "Previous page")}
       >
         <IconChevron dir="prev" />
       </button>
@@ -681,7 +690,7 @@ export function Pagination({
         className="adm-icon-btn"
         disabled={page >= pages}
         onClick={() => onPage(page + 1)}
-        aria-label="الصفحة التالية"
+        aria-label={t("الصفحة التالية", "Next page")}
       >
         <IconChevron dir="next" />
       </button>
@@ -713,7 +722,7 @@ export function EmptyState({
   );
 }
 
-export function Loading({ label = "جارٍ التحميل…" }: { label?: string }) {
+export function Loading({ label = t("جارٍ التحميل…", "Loading…") }: { label?: string }) {
   return (
     <div className="adm-loading" role="status">
       <span className="adm-spinner" aria-hidden="true" />
@@ -728,7 +737,7 @@ export function Loading({ label = "جارٍ التحميل…" }: { label?: stri
 export function LoadError({
   message,
   onRetry,
-  title = "تعذّر التحميل",
+  title = t("تعذّر التحميل", "Could not load"),
 }: {
   message: string;
   onRetry: () => void;
@@ -737,9 +746,15 @@ export function LoadError({
   return (
     <div className="adm-empty adm-load-error" role="alert">
       <h3>{title}</h3>
-      <p>{message} ما حُفظ سابقًا لم يتأثر — أعيدي المحاولة بعد لحظة.</p>
+      <p>
+        {message}{" "}
+        {t(
+          "ما حُفظ سابقًا لم يتأثر — أعيدي المحاولة بعد لحظة.",
+          "Nothing already saved was affected. Try again in a moment."
+        )}
+      </p>
       <button type="button" className="btn btn-gold" onClick={onRetry}>
-        إعادة المحاولة
+        {t("إعادة المحاولة", "Try again")}
       </button>
     </div>
   );
@@ -752,7 +767,7 @@ export function SaveBar({
   saving,
   justSaved,
   onSave,
-  idleLabel = "كل شيء محفوظ",
+  idleLabel = t("كل شيء محفوظ", "All changes saved"),
   disabled,
 }: {
   /** Unsaved edits; 0 disables the button. */
@@ -771,10 +786,10 @@ export function SaveBar({
         disabled={!count || saving || disabled}
         onClick={onSave}
       >
-        {saving ? "جارٍ الحفظ…" : "حفظ"}
+        {saving ? t("جارٍ الحفظ…", "Saving…") : t("حفظ", "Save")}
       </button>
       <span className={`adm-saved ${!count && justSaved ? "on" : ""}`} aria-live="polite">
-        {count ? unsavedLabel(count) : justSaved ? "تم الحفظ ✓" : idleLabel}
+        {count ? unsavedLabel(count) : justSaved ? t("تم الحفظ ✓", "Saved ✓") : idleLabel}
       </span>
     </div>
   );
@@ -841,7 +856,7 @@ export function DragList<T extends { id: number }>({
             <button
               type="button"
               className="adm-icon-btn"
-              aria-label="تحريك لأعلى"
+              aria-label={t("تحريك لأعلى", "Move up")}
               disabled={index === 0}
               onClick={() => move(index, index - 1)}
             >
@@ -850,7 +865,7 @@ export function DragList<T extends { id: number }>({
             <button
               type="button"
               className="adm-icon-btn"
-              aria-label="تحريك لأسفل"
+              aria-label={t("تحريك لأسفل", "Move down")}
               disabled={index === items.length - 1}
               onClick={() => move(index, index + 1)}
             >
@@ -874,7 +889,7 @@ export function DragList<T extends { id: number }>({
 
 export function RankedBars({
   rows,
-  emptyLabel = "لا توجد بيانات بعد",
+  emptyLabel = t("لا توجد بيانات بعد", "No data yet"),
   format,
 }: {
   rows: { k: string; n: string | number }[];
@@ -916,7 +931,7 @@ export function RankedBars({
 export function TrendChart({
   series,
   height = 160,
-  label = "المشاهدات",
+  label = t("المشاهدات", "Views"),
 }: {
   series: { d: string; n?: string | number; views?: string | number }[];
   height?: number;
@@ -935,7 +950,11 @@ export function TrendChart({
   const pad = 8;
 
   if (points.length < 2) {
-    return <p className="adm-muted adm-chart-empty">لا توجد بيانات كافية لرسم منحنى بعد</p>;
+    return (
+      <p className="adm-muted adm-chart-empty">
+        {t("لا توجد بيانات كافية لرسم منحنى بعد", "Not enough data for a chart yet")}
+      </p>
+    );
   }
 
   const step = (w - pad * 2) / (points.length - 1);
@@ -991,7 +1010,7 @@ export function TrendChart({
         aria-label={
           active
             ? `${active.d}: ${Number(active.n ?? active.views ?? 0).toLocaleString("en")} ${label}`
-            : `${label} — الذروة ${max.toLocaleString("en")}`
+            : `${label} — ${t("الذروة", "peak")} ${max.toLocaleString("en")}`
         }
       >
         <svg viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" aria-hidden="true">
@@ -1054,7 +1073,7 @@ export function TrendChart({
       <figcaption>
         <span>{series[0]?.d}</span>
         <span>
-          {label} — الذروة {max.toLocaleString("en")}
+          {label} — {t("الذروة", "peak")} {max.toLocaleString("en")}
         </span>
         <span>{series[series.length - 1]?.d}</span>
       </figcaption>
@@ -1064,44 +1083,21 @@ export function TrendChart({
 
 /* ------------------------------------------------------------------- misc */
 
+/** «قبل 3 ساعات» / "3 hours ago" in the language on screen. */
 export function relativeTime(iso: string | null | undefined): string {
-  if (!iso) return "";
-  const then = new Date(iso).getTime();
-  if (!then) return "";
-  const s = Math.floor((Date.now() - then) / 1000);
-  if (s < 60) return "الآن";
-  const m = Math.floor(s / 60);
-  if (m < 60) {
-    return `قبل ${arabicCount(m, { one: "دقيقة", two: "دقيقتين", few: "دقائق", many: "دقيقة" })}`;
-  }
-  const h = Math.floor(m / 60);
-  if (h < 24) {
-    return `قبل ${arabicCount(h, { one: "ساعة", two: "ساعتين", few: "ساعات", many: "ساعة" })}`;
-  }
-  const d = Math.floor(h / 24);
-  if (d === 1) return "أمس";
-  if (d < 7) return `قبل ${arabicCount(d, { one: "يوم", two: "يومين", few: "أيام", many: "يومًا" })}`;
-  return new Date(iso).toISOString().slice(0, 10);
+  return relTime(iso);
 }
 
+/** A date in the language on screen, Western digits either way: every other
+ *  figure in the dashboard is tabular-nums Western. */
 export function formatDate(iso: string | null | undefined): string {
-  if (!iso) return "—";
-  try {
-    // Latin digits: every other figure in the dashboard is tabular-nums Western,
-    // and Arabic-Indic numerals here would make dates the odd one out.
-    return new Intl.DateTimeFormat("ar", {
-      dateStyle: "medium",
-      numberingSystem: "latn",
-    }).format(new Date(iso));
-  } catch {
-    return String(iso).slice(0, 10);
-  }
+  return fmtDate(iso);
 }
 
 export function formatBytes(n: number): string {
-  if (n < 1024) return `${n} بايت`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} كيلوبايت`;
-  return `${(n / 1024 / 1024).toFixed(1)} ميغابايت`;
+  if (n < 1024) return t(`${n} بايت`, `${n} B`);
+  if (n < 1024 * 1024) return t(`${(n / 1024).toFixed(0)} كيلوبايت`, `${(n / 1024).toFixed(0)} KB`);
+  return t(`${(n / 1024 / 1024).toFixed(1)} ميغابايت`, `${(n / 1024 / 1024).toFixed(1)} MB`);
 }
 
 /** Latin slug from an Arabic title: transliteration is not the goal, a stable

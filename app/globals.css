@@ -769,7 +769,7 @@ div.prose a:hover,div.prose a:focus-visible{text-decoration-color:var(--gold)}
 .adm-pw-toggle:hover{color:var(--gold-deep)}
 
 /* ---------- shell ---------- */
-.adm-app{display:grid;grid-template-columns:248px 1fr;min-height:100vh;background:var(--ivory)}
+.adm-app{display:grid;grid-template-columns:248px minmax(0,1fr);min-height:100vh;background:var(--ivory)}
 .adm-side{
   position:sticky;top:0;align-self:start;height:100vh;height:100dvh;display:flex;flex-direction:column;
   gap:10px;padding:20px 14px;background:var(--paper);border-inline-end:1px solid var(--line);
@@ -818,7 +818,8 @@ div.prose a:hover,div.prose a:focus-visible{text-decoration-color:var(--gold)}
 .adm-side-who{margin:10px 4px 0;font-size:13px;font-weight:700;color:var(--espresso);display:flex;flex-direction:column}
 .adm-side-who small{font-weight:500;color:var(--muted);font-size:12px}
 
-.adm-main{padding:26px clamp(18px,3.5vw,40px) 80px;min-width:0}
+.adm-main{min-width:0}
+.adm-main-body{padding:26px clamp(18px,3.5vw,40px) 80px}
 .adm-main-head{
   display:flex;align-items:flex-end;gap:16px;flex-wrap:wrap;margin:0 auto 22px;max-width:1160px;
 }
@@ -826,7 +827,6 @@ div.prose a:hover,div.prose a:focus-visible{text-decoration-color:var(--gold)}
 .adm-main-head h1{font-family:var(--font-messiri),serif;font-weight:700;font-size:clamp(25px,3.4vw,34px);color:var(--espresso);margin:0}
 .adm-main-head p{margin:5px 0 0;font-size:14px}
 .adm-main-head-actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
-.adm-main-head .adm-burger{display:none}
 .adm-section{max-width:1160px;margin-inline:auto}
 
 /* ---------- buttons ---------- */
@@ -882,7 +882,7 @@ div.prose a:hover,div.prose a:focus-visible{text-decoration-color:var(--gold)}
 .adm-grid-3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}
 .adm-split{display:grid;grid-template-columns:minmax(0,260px) minmax(0,1fr);gap:18px;align-items:start}
 @media(max-width:900px){
-  .adm-grid-2,.adm-grid-3,.adm-split{grid-template-columns:1fr}
+  .adm-grid-2,.adm-grid-3,.adm-split{grid-template-columns:minmax(0,1fr)}
 }
 
 /* the one row of headline figures; the number that needs action carries weight */
@@ -897,7 +897,7 @@ div.prose a:hover,div.prose a:focus-visible{text-decoration-color:var(--gold)}
 .adm-strip-cell.urgent{background:linear-gradient(135deg,rgba(199,154,59,.14),rgba(199,154,59,.04))}
 .adm-strip-cell.urgent .adm-strip-num{color:var(--gold-text);font-size:36px}
 .adm-strip-cell button{background:none;border:none;font:inherit;color:var(--gold-text);cursor:pointer;text-align:start;padding:0}
-@media(max-width:760px){.adm-strip{grid-template-columns:repeat(2,1fr)}.adm-strip-cell:nth-child(3){border-inline-start:none}}
+@media(max-width:760px){.adm-strip{grid-template-columns:repeat(2,minmax(0,1fr))}.adm-strip-cell:nth-child(3){border-inline-start:none}}
 
 .adm-callout{
   display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;
@@ -932,10 +932,15 @@ div.prose a:hover,div.prose a:focus-visible{text-decoration-color:var(--gold)}
 .adm-search svg{position:absolute;inset-inline-start:12px;top:50%;transform:translateY(-50%);width:16px;height:16px;color:var(--muted)}
 .adm-search input{
   width:100%;font-family:inherit;font-size:14px;color:var(--ink);background:var(--paper);
-  border:1px solid var(--line-strong);border-radius:12px;padding:9px 38px 9px 14px;
+  border:1px solid var(--line-strong);border-radius:12px;padding-block:9px;padding-inline:38px 14px;
 }
 .adm-search input:focus{outline:none;border-color:var(--gold-text);box-shadow:0 0 0 3px rgba(129,93,25,.18)}
-.adm-segmented{display:inline-flex;background:var(--paper);border:1px solid var(--line);border-radius:12px;padding:3px;gap:2px}
+/* A row of filters wider than a phone scrolls inside itself instead of
+   pushing the whole page sideways. */
+.adm-segmented{display:inline-flex;background:var(--paper);border:1px solid var(--line);border-radius:12px;padding:3px;gap:2px;
+  max-width:100%;overflow-x:auto;scrollbar-width:none;overscroll-behavior-x:contain}
+.adm-segmented::-webkit-scrollbar{display:none}
+.adm-segmented button{flex-shrink:0;white-space:nowrap}
 .adm-segmented button{
   font-family:inherit;font-size:13px;font-weight:700;color:var(--muted);background:none;border:none;
   border-radius:9px;padding:7px 13px;cursor:pointer;display:inline-flex;align-items:center;gap:6px;
@@ -973,6 +978,53 @@ div.prose a:hover,div.prose a:focus-visible{text-decoration-color:var(--gold)}
 .adm-chip.scheduled{border-color:#cbd8ea;color:#2c4a72;background:#f2f6fb}
 .adm-chip.new{border-color:#a3352f;color:#a3352f;background:#fdf3f3}
 .adm-chip.archived{opacity:.7}
+
+/* ---------- data tables ----------
+   Lists with columns (blog, messages, subscribers) are real tables on a wide
+   screen and fold into one card per row on a phone. The title cell carries
+   .adm-td-main; plain value cells carry data-label, shown before the value
+   only in the card layout. */
+/* Scrolls sideways rather than clipping when a narrow window cannot fit every column. */
+.adm-table-wrap{background:var(--paper);border:1px solid var(--line);border-radius:14px;overflow-x:auto;overscroll-behavior-x:contain}
+.adm-table{width:100%;border-collapse:collapse;font-size:14px}
+.adm-table th{
+  text-align:start;font-size:12px;font-weight:700;color:var(--muted);background:var(--ivory);
+  padding:10px 14px;border-bottom:1px solid var(--line);white-space:nowrap;
+}
+.adm-table td{padding:12px 14px;border-bottom:1px solid var(--line);vertical-align:middle;color:var(--ink)}
+.adm-table tbody tr:last-child td{border-bottom:0}
+.adm-table tbody tr{transition:background-color .15s ease-out}
+.adm-table tbody tr:hover{background:#fbf7ef}
+.adm-table tbody tr.selected{background:#fbf3e1}
+.adm-table .adm-td-check{width:44px;padding-inline-end:0}
+.adm-table .adm-td-main{width:100%;min-width:180px}
+.adm-table .adm-td-main .adm-item-title{display:block}
+.adm-td-sub{display:block;font-size:12.5px;color:var(--muted);margin-top:2px;overflow-wrap:anywhere}
+.adm-table .adm-td-nowrap{white-space:nowrap}
+.adm-table .adm-td-muted{color:var(--muted);font-size:13px;white-space:nowrap}
+.adm-table .adm-td-num{text-align:end;font-variant-numeric:tabular-nums;white-space:nowrap}
+.adm-table .adm-td-actions{white-space:nowrap;text-align:end}
+.adm-td-actions-in{display:inline-flex;align-items:center;gap:10px}
+@media(max-width:760px){
+  .adm-table-wrap{background:none;border:0;border-radius:0;overflow:visible}
+  .adm-table .adm-td-muted,.adm-table .adm-td-nowrap,.adm-table .adm-td-num{white-space:normal}
+  .adm-table,.adm-table tbody{display:block;width:100%}
+  .adm-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+  .adm-table tbody{display:grid;gap:8px}
+  .adm-table tbody tr{
+    position:relative;display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;
+    background:var(--paper);border:1px solid var(--line);border-radius:12px;padding:13px 16px;
+  }
+  .adm-table tbody tr.selected{border-color:var(--gold)}
+  .adm-table tbody tr:has(.adm-td-check){padding-inline-start:46px}
+  .adm-table td{display:block;padding:0;border:0;width:auto;min-width:0;white-space:normal;overflow-wrap:anywhere}
+  .adm-table .adm-td-check{position:absolute;inset-inline-start:16px;top:15px;width:auto}
+  .adm-table .adm-td-main{flex:0 0 100%;min-width:0}
+  .adm-table .adm-td-num{text-align:start}
+  .adm-table td[data-label]::before{content:attr(data-label) " · ";color:var(--muted);font-size:12px;font-weight:600}
+  .adm-table td.adm-td-muted,.adm-table td[data-label]{font-size:12.5px;color:var(--muted)}
+  .adm-table .adm-td-actions{flex:0 0 100%;text-align:start;padding-top:4px}
+}
 
 /* ---------- fields ---------- */
 .adm-field{display:grid;gap:6px;margin-bottom:14px}
@@ -1015,7 +1067,10 @@ div.prose a:hover,div.prose a:focus-visible{text-decoration-color:var(--gold)}
 .adm-rt .hl-gold{color:var(--gold-deep)}
 .adm-rt .choice-word,.adm-rt .kw{color:var(--gold-deep);font-weight:800}
 
-.adm-steps{display:flex;flex-wrap:wrap;align-items:center;gap:4px;line-height:2}
+.adm-steps{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 18px;line-height:2}
+/* Hanging indent: a wrapped step's second line starts under its words, not under the number. */
+.adm-steps > span{min-width:0;position:relative;padding-inline-start:27px}
+.adm-steps > span > b{position:absolute;inset-inline-start:0;top:calc(1em - 9.5px)}
 .adm-steps b{
   display:inline-flex;align-items:center;justify-content:center;width:19px;height:19px;
   border-radius:50%;background:var(--gold-soft);color:var(--gold-text);
@@ -1295,7 +1350,7 @@ div.prose a:hover,div.prose a:focus-visible{text-decoration-color:var(--gold)}
 /* ---------- drawer under 768px ---------- */
 .adm-drawer-scrim{position:fixed;inset:0;background:rgba(43,38,34,.4);z-index:35;animation:adm-fade .16s ease-out}
 @media(max-width:768px){
-  .adm-app{grid-template-columns:1fr}
+  .adm-app{grid-template-columns:minmax(0,1fr)}
   .adm-side{
     position:fixed;inset-block:0;inset-inline-start:0;width:min(84vw,290px);
     transform:translateX(100%);transition:transform .2s ease-out;
@@ -1303,8 +1358,7 @@ div.prose a:hover,div.prose a:focus-visible{text-decoration-color:var(--gold)}
   [dir="ltr"] .adm-side{transform:translateX(-100%)}
   .adm-app.drawer-open .adm-side{transform:none}
   .adm-side .adm-drawer-close{display:inline-flex}
-  .adm-main-head .adm-burger{display:inline-flex}
-  .adm-main{padding-top:18px}
+  .adm-main-body{padding-top:18px}
   .adm-main-head-actions{width:100%}
   .adm-main-head-actions .btn{flex:1;justify-content:center}
   .adm-toasts{inset-inline:16px;max-width:none}
@@ -1339,6 +1393,8 @@ button.adm-item-title.adm-item-open{display:block;max-width:100%;font-size:15px;
 /* Phones: rows stack the actions under the text instead of squeezing the
    title into a strip of broken words. */
 @media(max-width:600px){
+  /* On a phone every filter and its count stays in view: wrap, do not scroll. */
+  .adm-segmented{flex-wrap:wrap;overflow-x:visible}
   .adm-item{flex-wrap:wrap}
   .adm-item-main{flex:1 1 calc(100% - 40px)}
   .adm-item-actions{width:100%;justify-content:flex-end;flex-wrap:wrap;gap:14px;padding-top:8px;border-top:1px solid var(--line)}

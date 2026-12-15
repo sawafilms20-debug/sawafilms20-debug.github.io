@@ -1,11 +1,27 @@
 import { PAGES } from "./pageRegistry";
 
-/* Arabic names for everything the traffic screens show.
+/* Arabic names for everything the traffic screens show, each with its
+   English twin.
 
    Pure functions with no server imports, so the analytics router and the
    admin screens label things the same way. Every function falls back to the
    raw value it was given: an unknown key still reads as something, never as a
-   blank cell. */
+   blank cell.
+
+   Every label function takes the language last and defaults to Arabic, so a
+   caller that does not ask for English gets exactly the label it always got.
+   The router sends both, and the dashboard shows the one on screen. */
+
+/** The dashboard's two languages. Kept here rather than imported, so this file
+ *  stays free of server-only modules. */
+export type LabelLang = "ar" | "en";
+type Pair = { ar: string; en: string };
+
+/** A key of the map itself, never one inherited from Object (an event name
+ *  arrives from the public tracker, and "constructor" is a valid string). */
+function own<V>(m: Record<string, V>, k: string): V | undefined {
+  return Object.prototype.hasOwnProperty.call(m, k) ? m[k] : undefined;
+}
 
 /** The owner's clock. Every day bucket and every "today" is cut in this zone. */
 export const OWNER_TZ = "Asia/Damascus";
@@ -37,18 +53,30 @@ export function normPath(path: string | null | undefined): string {
 
 // The registry names service pages by their channel ("LinkedIn", "المقالات"),
 // which on a traffic list is easy to mistake for the blog.
-const ROUTE_OVERRIDES: Record<string, string> = {
-  "/linkedin/": "خدمة LinkedIn",
-  "/articles/": "خدمة كتابة المقالات",
-  "/scripts/": "خدمة سكريبتات الفيديو",
-  "/recommend/": "اكتب توصية",
-  "/blog/p/": "معاينة مقال",
-  "/404/": "صفحة غير موجودة",
+const ROUTE_OVERRIDES: Record<string, Pair> = {
+  "/linkedin/": { ar: "خدمة LinkedIn", en: "LinkedIn service" },
+  "/articles/": { ar: "خدمة كتابة المقالات", en: "Article writing service" },
+  "/scripts/": { ar: "خدمة سكريبتات الفيديو", en: "Video script service" },
+  "/recommend/": { ar: "اكتب توصية", en: "Write a testimonial" },
+  "/blog/p/": { ar: "معاينة مقال", en: "Article preview" },
+  "/404/": { ar: "صفحة غير موجودة", en: "Page not found" },
 };
 
-const ROUTE_LABELS: Record<string, string> = (() => {
-  const m: Record<string, string> = {};
-  for (const p of PAGES) m[normPath(p.route)] = p.label;
+// English names of the registry's pages, by page key. A page added to the
+// registry without one here keeps its Arabic name in English too.
+const PAGE_LABELS_EN: Record<string, string> = {
+  home: "Home",
+  linkedin: "LinkedIn",
+  articles: "Articles",
+  scripts: "Video scripts",
+  about: "About",
+  contact: "Contact",
+  blog: "Blog",
+};
+
+const ROUTE_LABELS: Record<string, Pair> = (() => {
+  const m: Record<string, Pair> = {};
+  for (const p of PAGES) m[normPath(p.route)] = { ar: p.label, en: own(PAGE_LABELS_EN, p.key) ?? p.label };
   return { ...m, ...ROUTE_OVERRIDES };
 })();
 
@@ -63,39 +91,47 @@ export function blogSlug(path: string): string | null {
   }
 }
 
+/** A page's name. An article is named by its title (her words, the same in
+ *  both languages); a path nobody named reads as the path. */
 export function pageLabel(
   path: string,
-  titlesBySlug: Record<string, string> | Map<string, string> = {}
+  titlesBySlug: Record<string, string> | Map<string, string> = {},
+  lang: LabelLang = "ar"
 ): string {
   const p = normPath(path);
-  if (ROUTE_LABELS[p]) return ROUTE_LABELS[p];
+  const named = own(ROUTE_LABELS, p);
+  if (named) return named[lang];
   const slug = blogSlug(p);
   if (slug) {
     const t = titlesBySlug instanceof Map ? titlesBySlug.get(slug) : titlesBySlug[slug];
-    return t || `مقال: ${slug}`;
+    return t || (lang === "en" ? `Article: ${slug}` : `مقال: ${slug}`);
   }
   return p;
 }
 
 /* ------------------------------------------------------------------ events */
 
-const EVENT_LABELS: Record<string, string> = {
-  whatsapp: "ضغطة واتساب",
-  email: "ضغطة البريد",
-  linkedin: "ضغطة لينكدإن",
-  phone: "اتصال هاتفي",
-  go_contact: "زر «تواصل معي»",
-  enquiry_sent: "رسالة أُرسلت",
-  newsletter_signup: "اشتراك في النشرة",
+const EVENT_LABELS: Record<string, Pair> = {
+  whatsapp: { ar: "ضغطة واتساب", en: "WhatsApp click" },
+  email: { ar: "ضغطة البريد", en: "Email click" },
+  linkedin: { ar: "ضغطة لينكدإن", en: "LinkedIn click" },
+  phone: { ar: "اتصال هاتفي", en: "Phone call" },
+  go_contact: { ar: "زر «تواصل معي»", en: "“Contact me” button" },
+  enquiry_sent: { ar: "رسالة أُرسلت", en: "Message sent" },
+  newsletter_signup: { ar: "اشتراك في النشرة", en: "Newsletter signup" },
 };
 
 /** Names that record a result, not a click. */
 export const CONVERSION_EVENTS = ["enquiry_sent", "newsletter_signup"];
 
-export function eventLabel(name: string): string {
-  if (EVENT_LABELS[name]) return EVENT_LABELS[name];
+export function eventLabel(name: string, lang: LabelLang = "ar"): string {
+  const known = own(EVENT_LABELS, name);
+  if (known) return known[lang];
   // Internal call-to-action buttons are stored as "cta:<path>".
-  if (name.startsWith("cta:")) return `زر إلى «${pageLabel(name.slice(4))}»`;
+  if (name.startsWith("cta:")) {
+    const target = pageLabel(name.slice(4), {}, lang);
+    return lang === "en" ? `Button to “${target}”` : `زر إلى «${target}»`;
+  }
   return name;
 }
 
@@ -103,19 +139,19 @@ export function eventLabel(name: string): string {
 
 export type Channel = "direct" | "search" | "social" | "referral" | "email" | "campaign";
 
-const CHANNEL_LABELS: Record<Channel, string> = {
-  direct: "مباشر",
-  search: "محركات البحث",
-  social: "شبكات التواصل",
-  referral: "مواقع أخرى",
-  email: "البريد",
-  campaign: "حملات",
+const CHANNEL_LABELS: Record<Channel, Pair> = {
+  direct: { ar: "مباشر", en: "Direct" },
+  search: { ar: "محركات البحث", en: "Search engines" },
+  social: { ar: "شبكات التواصل", en: "Social media" },
+  referral: { ar: "مواقع أخرى", en: "Other sites" },
+  email: { ar: "البريد", en: "Email" },
+  campaign: { ar: "حملات", en: "Campaigns" },
 };
 
 export const CHANNELS = Object.keys(CHANNEL_LABELS) as Channel[];
 
-export function channelLabel(k: string): string {
-  return CHANNEL_LABELS[k as Channel] ?? k;
+export function channelLabel(k: string, lang: LabelLang = "ar"): string {
+  return own<Pair>(CHANNEL_LABELS, k)?.[lang] ?? k;
 }
 
 const SEARCH =
@@ -190,20 +226,25 @@ export function utmSourceName(u: string): string {
 
 /* ----------------------------------------------------------------- devices */
 
-const DEVICE_LABELS: Record<string, string> = {
-  mobile: "جوال",
-  tablet: "لوحي",
-  desktop: "حاسوب",
-  unknown: "غير معروف",
+const DEVICE_LABELS: Record<string, Pair> = {
+  mobile: { ar: "جوال", en: "Mobile" },
+  tablet: { ar: "لوحي", en: "Tablet" },
+  desktop: { ar: "حاسوب", en: "Desktop" },
+  unknown: { ar: "غير معروف", en: "Unknown" },
 };
 
-export function deviceLabel(k: string): string {
-  return DEVICE_LABELS[k] ?? k;
+export function deviceLabel(k: string, lang: LabelLang = "ar"): string {
+  return own(DEVICE_LABELS, k)?.[lang] ?? k;
 }
 
 /* ---------------------------------------------------------------- location */
 
 export const UNKNOWN_PLACE = "غير معروف";
+export const UNKNOWN_PLACE_EN = "Unknown";
+
+export function unknownPlace(lang: LabelLang = "ar"): string {
+  return lang === "en" ? UNKNOWN_PLACE_EN : UNKNOWN_PLACE;
+}
 
 // Rows written before the lookup stored ISO codes hold English names. The few
 // that the region list spells differently are mapped by hand.
@@ -248,29 +289,39 @@ export function countryCode(raw: string | null | undefined): string | null {
   return enToCode.get(v.toLowerCase()) ?? null;
 }
 
-let arRegions: Intl.DisplayNames | null | undefined;
+const regions: Partial<Record<LabelLang, Intl.DisplayNames | null>> = {};
 
-/** Arabic country name from a code or a stored English name. */
-export function countryLabel(raw: string | null | undefined): string {
-  const code = countryCode(raw);
-  if (!code) return (raw || "").trim() && !/^unknown$/i.test(String(raw)) ? String(raw) : UNKNOWN_PLACE;
-  if (arRegions === undefined) {
+function regionNames(lang: LabelLang): Intl.DisplayNames | null {
+  if (regions[lang] === undefined) {
     try {
-      arRegions = new Intl.DisplayNames(["ar"], { type: "region" });
+      regions[lang] = new Intl.DisplayNames([lang], { type: "region" });
     } catch {
-      arRegions = null;
+      regions[lang] = null;
     }
   }
+  return regions[lang] ?? null;
+}
+
+/** Country name (Arabic by default) from a code or a stored English name. */
+export function countryLabel(raw: string | null | undefined, lang: LabelLang = "ar"): string {
+  const code = countryCode(raw);
+  if (!code) return (raw || "").trim() && !/^unknown$/i.test(String(raw)) ? String(raw) : unknownPlace(lang);
   try {
-    return arRegions?.of(code) || code;
+    return regionNames(lang)?.of(code) || code;
   } catch {
     return code;
   }
 }
 
-export function placeLabel(city: string | null | undefined, country: string | null | undefined): string {
-  const c = countryLabel(country);
+/** "City، Country" ("City, Country" in English). The city is kept as the
+ *  lookup gave it. */
+export function placeLabel(
+  city: string | null | undefined,
+  country: string | null | undefined,
+  lang: LabelLang = "ar"
+): string {
+  const c = countryLabel(country, lang);
   const t = (city || "").trim();
   if (!t) return c;
-  return c === UNKNOWN_PLACE ? t : `${t}، ${c}`;
+  return c === unknownPlace(lang) ? t : lang === "en" ? `${t}, ${c}` : `${t}، ${c}`;
 }

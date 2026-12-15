@@ -1,5 +1,7 @@
 "use client";
 
+import { t } from "./i18n";
+
 /* Just enough ZIP to open the file LinkedIn actually sends.
  *
  * The data archive arrives as a zip of forty-odd CSVs, and asking a writer to
@@ -51,12 +53,17 @@ export function readZip(bytes: Uint8Array): ZipEntry[] {
       break;
     }
   }
-  if (eocd === -1) throw new Error("هذا الملف ليس أرشيفًا مضغوطًا سليمًا.");
+  if (eocd === -1) throw new Error(t("هذا الملف ليس أرشيفًا مضغوطًا سليمًا.", "This file is not a valid zip archive."));
 
   const count = view.getUint16(eocd + 10, true);
   const dirOffset = view.getUint32(eocd + 16, true);
   if (dirOffset === NEEDS_ZIP64) {
-    throw new Error("الأرشيف كبير جدًا (ZIP64). استخرجي Shares.csv وارفعيه وحده.");
+    throw new Error(
+      t(
+        "الأرشيف كبير جدًا (ZIP64). استخرجي Shares.csv وارفعيه وحده.",
+        "The archive is too large (ZIP64). Take Shares.csv out of it and upload that file on its own."
+      )
+    );
   }
 
   const entries: ZipEntry[] = [];
@@ -82,7 +89,7 @@ export function readZip(bytes: Uint8Array): ZipEntry[] {
              field is frequently a different size. Read them here or the data
              starts at the wrong byte. */
           if (view.getUint32(localOffset, true) !== LOCAL_SIG) {
-            throw new Error(`تعذّرت قراءة ${name} من الأرشيف.`);
+            throw new Error(t(`تعذّرت قراءة ${name} من الأرشيف.`, `Could not read ${name} from the archive.`));
           }
           const lNameLen = view.getUint16(localOffset + 26, true);
           const lExtraLen = view.getUint16(localOffset + 28, true);
@@ -90,7 +97,7 @@ export function readZip(bytes: Uint8Array): ZipEntry[] {
           const raw = bytes.subarray(start, start + compressedSize);
           if (method === 0) return raw;
           if (method === 8) return inflateRaw(raw);
-          throw new Error(`ضغط غير مدعوم في ${name}.`);
+          throw new Error(t(`ضغط غير مدعوم في ${name}.`, `Unsupported compression in ${name}.`));
         },
       });
     }
@@ -122,6 +129,9 @@ export async function findSharesCsv(bytes: Uint8Array): Promise<string> {
   }
 
   throw new Error(
-    "لم أجد ملف المنشورات في الأرشيف. تأكدي أنك طلبتِ Posts عند تصدير بياناتك."
+    t(
+      "لم أجد ملف المنشورات في الأرشيف. تأكدي أنك طلبتِ Posts عند تصدير بياناتك.",
+      "There is no posts file in this archive. Make sure you chose Posts when you exported your data."
+    )
   );
 }

@@ -18,6 +18,7 @@ import {
   useUnsavedChanges,
 } from "../ui";
 import { ImageField } from "../MediaPicker";
+import { fmtDate, plural, t, useLang } from "../i18n";
 
 type Testimonial = {
   id: number;
@@ -67,32 +68,34 @@ const blankDraft = (): Draft => ({
   submitterEmail: null,
 });
 
-const draftOf = (t: Testimonial): Draft => ({
-  id: t.id,
-  quoteAr: t.quoteAr,
-  quoteEn: t.quoteEn ?? "",
-  authorName: t.authorName,
-  authorTitleAr: t.authorTitleAr ?? "",
-  authorTitleEn: t.authorTitleEn ?? "",
-  company: t.company ?? "",
-  authorPhoto: t.authorPhoto,
-  sourceUrl: t.sourceUrl ?? "",
-  isVisible: t.isVisible,
-  pending: t.pendingReview,
-  submitterEmail: t.submitterEmail,
+const draftOf = (item: Testimonial): Draft => ({
+  id: item.id,
+  quoteAr: item.quoteAr,
+  quoteEn: item.quoteEn ?? "",
+  authorName: item.authorName,
+  authorTitleAr: item.authorTitleAr ?? "",
+  authorTitleEn: item.authorTitleEn ?? "",
+  company: item.company ?? "",
+  authorPhoto: item.authorPhoto,
+  sourceUrl: item.sourceUrl ?? "",
+  isVisible: item.isVisible,
+  pending: item.pendingReview,
+  submitterEmail: item.submitterEmail,
 });
 
-/** The day it arrived. */
+/** The day it arrived, in the dashboard's language. */
 function when(iso: string | null): string {
   if (!iso) return "";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";
-  return d.toLocaleDateString("ar", { dateStyle: "long" });
+  return fmtDate(d, { dateStyle: "long" });
 }
 
 /* What she sends along with the link. Neutral wording: it goes to men and
    women alike, and Arabic has no gender-free "you" — so it avoids addressing
-   the reader's verb forms at all. */
+   the reader's verb forms at all.
+   Arabic in both dashboard languages on purpose: it is a message to her
+   clients, and the page it links to (/recommend/) is Arabic only. */
 const inviteMessage = (url: string) =>
   `مرحبًا،\n\nيسعدني جدًا أن أقرأ رأيك في تجربة العمل معي. كتابة التوصية تأخذ دقيقتين، وستظهر على موقعي باسمك ومسمّاك الوظيفي:\n\n${url}\n\nشكرًا من القلب،\nرحيق`;
 
@@ -103,8 +106,8 @@ function absoluteUrl(u: string | null): string | null {
 }
 
 /** "مديرة تسويق · شركة كذا" — whichever halves exist. */
-function byline(t: Testimonial): string {
-  return [t.authorTitleAr, t.company].filter(Boolean).join(" · ");
+function byline(item: Testimonial): string {
+  return [item.authorTitleAr, item.company].filter(Boolean).join(" · ");
 }
 
 export default function TestimonialsSection({
@@ -114,6 +117,7 @@ export default function TestimonialsSection({
   onCountsChanged,
   intent,
 }: SectionProps) {
+  useLang(); // redraw in the other language when it is switched
   const [items, setItems] = useState<Testimonial[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -139,8 +143,8 @@ export default function TestimonialsSection({
     openEditor(null);
   };
 
-  const pending = items.filter((t) => t.pendingReview);
-  const live = items.filter((t) => !t.pendingReview);
+  const pending = items.filter((x) => x.pendingReview);
+  const live = items.filter((x) => !x.pendingReview);
 
   useEffect(() => {
     rpc.recommendations
@@ -158,38 +162,52 @@ export default function TestimonialsSection({
       toast(done);
     } catch {
       setManualCopy(true);
-      toast("تعذّر النسخ تلقائيًا — انسخي الرابط من الحقل الظاهر.", "bad");
+      toast(
+        t(
+          "تعذّر النسخ تلقائيًا — انسخي الرابط من الحقل الظاهر.",
+          "Could not copy automatically — copy the link from the field shown."
+        ),
+        "bad"
+      );
     }
   };
 
-  const approve = async (t: Testimonial) => {
-    setBusyId(t.id);
+  const approve = async (item: Testimonial) => {
+    setBusyId(item.id);
     try {
-      await rpc.recommendations.approve<{ ok: boolean }>({ id: t.id });
-      toast(`توصية ${t.authorName} على الموقع الآن ✓`);
+      await rpc.recommendations.approve<{ ok: boolean }>({ id: item.id });
+      toast(
+        t(
+          `توصية ${item.authorName} على الموقع الآن ✓`,
+          `${item.authorName}'s testimonial is now on the site ✓`
+        )
+      );
       setTick((n) => n + 1);
       onCountsChanged();
     } catch (e) {
-      toast(e instanceof RpcError ? e.message : "تعذّر نشر التوصية.", "bad");
+      toast(e instanceof RpcError ? e.message : t("تعذّر نشر التوصية.", "Could not publish the testimonial."), "bad");
     } finally {
       setBusyId(null);
     }
   };
 
-  const reject = async (t: Testimonial) => {
+  const reject = async (item: Testimonial) => {
     const ok = await confirm(
-      `ستُحذف توصية ${t.authorName} والصورة المرفقة بها، ولن تظهر على الموقع. هل تريدين المتابعة؟`,
-      { confirmLabel: "احذفيها" }
+      t(
+        `ستُحذف توصية ${item.authorName} والصورة المرفقة بها، ولن تظهر على الموقع. هل تريدين المتابعة؟`,
+        `${item.authorName}'s testimonial and the photo sent with it will be deleted, and it will not appear on the site. Do you want to continue?`
+      ),
+      { confirmLabel: t("احذفيها", "Delete it") }
     );
     if (!ok) return;
-    setBusyId(t.id);
+    setBusyId(item.id);
     try {
-      await rpc.recommendations.reject<{ ok: boolean }>({ id: t.id });
-      setItems((list) => list.filter((x) => x.id !== t.id));
-      toast("حُذفت التوصية ✓");
+      await rpc.recommendations.reject<{ ok: boolean }>({ id: item.id });
+      setItems((list) => list.filter((x) => x.id !== item.id));
+      toast(t("حُذفت التوصية ✓", "Testimonial deleted ✓"));
       onCountsChanged();
     } catch (e) {
-      toast(e instanceof RpcError ? e.message : "تعذّر حذف التوصية.", "bad");
+      toast(e instanceof RpcError ? e.message : t("تعذّر حذف التوصية.", "Could not delete the testimonial."), "bad");
     } finally {
       setBusyId(null);
     }
@@ -206,7 +224,7 @@ export default function TestimonialsSection({
       })
       .catch((e) => {
         if (!cancelled) {
-          setError(e instanceof RpcError ? e.message : "تعذّر تحميل التوصيات.");
+          setError(e instanceof RpcError ? e.message : t("تعذّر تحميل التوصيات.", "Could not load testimonials."));
         }
       })
       .finally(() => {
@@ -253,46 +271,61 @@ export default function TestimonialsSection({
 
   const saveOrder = async (ids: number[]) => {
     const before = items;
-    const byId = new Map(items.map((t) => [t.id, t]));
+    const byId = new Map(items.map((x) => [x.id, x]));
     // Only the published ones are dragged; the waiting ones keep their place.
     setItems([
-      ...ids.map((id) => byId.get(id)).filter((t): t is Testimonial => !!t),
-      ...items.filter((t) => t.pendingReview),
+      ...ids.map((id) => byId.get(id)).filter((x): x is Testimonial => !!x),
+      ...items.filter((x) => x.pendingReview),
     ]);
     try {
       await rpc.testimonials.reorder<{ ok: boolean }>({ ids });
-      toast("تم حفظ ترتيب التوصيات ✓");
+      toast(t("تم حفظ ترتيب التوصيات ✓", "Testimonial order saved ✓"));
       onCountsChanged();
     } catch (e) {
       setItems(before);
-      toast(e instanceof RpcError ? e.message : "تعذّر حفظ الترتيب.", "bad");
+      toast(e instanceof RpcError ? e.message : t("تعذّر حفظ الترتيب.", "Could not save the order."), "bad");
     }
   };
 
-  const setVisible = async (t: Testimonial, on: boolean) => {
-    setItems((list) => list.map((x) => (x.id === t.id ? { ...x, isVisible: on } : x)));
+  const setVisible = async (item: Testimonial, on: boolean) => {
+    setItems((list) => list.map((x) => (x.id === item.id ? { ...x, isVisible: on } : x)));
     try {
-      await rpc.testimonials.setVisible<Testimonial>({ id: t.id, isVisible: on });
-      toast(on ? "التوصية تظهر على الموقع ✓" : "أُخفيت التوصية عن الموقع ✓");
+      await rpc.testimonials.setVisible<Testimonial>({ id: item.id, isVisible: on });
+      toast(
+        on
+          ? t("التوصية تظهر على الموقع ✓", "The testimonial now shows on the site ✓")
+          : t("أُخفيت التوصية عن الموقع ✓", "The testimonial is now hidden from the site ✓")
+      );
       onCountsChanged();
     } catch (e) {
-      setItems((list) => list.map((x) => (x.id === t.id ? { ...x, isVisible: !on } : x)));
-      toast(e instanceof RpcError ? e.message : "تعذّر تغيير حالة التوصية.", "bad");
+      setItems((list) => list.map((x) => (x.id === item.id ? { ...x, isVisible: !on } : x)));
+      toast(
+        e instanceof RpcError
+          ? e.message
+          : t("تعذّر تغيير حالة التوصية.", "Could not change the testimonial's status."),
+        "bad"
+      );
     }
   };
 
-  const remove = async (t: Testimonial) => {
-    const ok = await confirm(`ستُحذف توصية ${t.authorName} نهائيًا. هل تريدين المتابعة؟`, {
-      confirmLabel: "احذفي التوصية",
-    });
+  const remove = async (item: Testimonial) => {
+    const ok = await confirm(
+      t(
+        `ستُحذف توصية ${item.authorName} نهائيًا. هل تريدين المتابعة؟`,
+        `${item.authorName}'s testimonial will be deleted permanently. Do you want to continue?`
+      ),
+      {
+        confirmLabel: t("احذفي التوصية", "Delete testimonial"),
+      }
+    );
     if (!ok) return;
     try {
-      await rpc.testimonials.delete<{ ok: boolean }>({ id: t.id });
-      setItems((list) => list.filter((x) => x.id !== t.id));
-      toast("تم حذف التوصية ✓");
+      await rpc.testimonials.delete<{ ok: boolean }>({ id: item.id });
+      setItems((list) => list.filter((x) => x.id !== item.id));
+      toast(t("تم حذف التوصية ✓", "Testimonial deleted ✓"));
       onCountsChanged();
     } catch (e) {
-      toast(e instanceof RpcError ? e.message : "تعذّر حذف التوصية.", "bad");
+      toast(e instanceof RpcError ? e.message : t("تعذّر حذف التوصية.", "Could not delete the testimonial."), "bad");
     }
   };
 
@@ -302,10 +335,13 @@ export default function TestimonialsSection({
     const authorName = draft.authorName.trim();
     const sourceUrl = draft.sourceUrl.trim();
     const found: typeof errors = {};
-    if (!quoteAr) found.quoteAr = "اكتبي نصّ التوصية بالعربية.";
-    if (!authorName) found.authorName = "اكتبي اسم صاحب التوصية.";
+    if (!quoteAr) found.quoteAr = t("اكتبي نصّ التوصية بالعربية.", "Write the testimonial text in Arabic.");
+    if (!authorName) found.authorName = t("اكتبي اسم صاحب التوصية.", "Enter the author's name.");
     if (sourceUrl && !/^https?:\/\//i.test(sourceUrl)) {
-      found.sourceUrl = "الرابط يبدأ بـ https:// — انسخيه كاملًا من شريط المتصفح.";
+      found.sourceUrl = t(
+        "الرابط يبدأ بـ https:// — انسخيه كاملًا من شريط المتصفح.",
+        "The link starts with https:// — copy it in full from the browser's address bar."
+      );
     }
     if (Object.keys(found).length) {
       setErrors(found);
@@ -329,26 +365,31 @@ export default function TestimonialsSection({
     try {
       if (draft.id === null) {
         await rpc.testimonials.create<Testimonial>(payload);
-        toast("تمت إضافة التوصية ✓");
+        toast(t("تمت إضافة التوصية ✓", "Testimonial added ✓"));
       } else if (draft.pending) {
         // Visibility is the approval's to set, not the editor's.
         const { isVisible: _ignored, ...edits } = payload;
         await rpc.testimonials.update<Testimonial>({ id: draft.id, ...edits });
         if (publishAfter) {
           await rpc.recommendations.approve<{ ok: boolean }>({ id: draft.id });
-          toast(`توصية ${authorName} على الموقع الآن ✓`);
+          toast(t(`توصية ${authorName} على الموقع الآن ✓`, `${authorName}'s testimonial is now on the site ✓`));
         } else {
-          toast("حُفظت التعديلات — التوصية ما زالت بانتظار نشرك ✓");
+          toast(
+            t(
+              "حُفظت التعديلات — التوصية ما زالت بانتظار نشرك ✓",
+              "Changes saved — the testimonial is still waiting for you to publish it ✓"
+            )
+          );
         }
       } else {
         await rpc.testimonials.update<Testimonial>({ id: draft.id, ...payload });
-        toast("حُفظت التوصية ✓");
+        toast(t("حُفظت التوصية ✓", "Testimonial saved ✓"));
       }
       openEditor(null);
       setTick((n) => n + 1);
       onCountsChanged();
     } catch (e) {
-      toast(e instanceof RpcError ? e.message : "تعذّر حفظ التوصية.", "bad");
+      toast(e instanceof RpcError ? e.message : t("تعذّر حفظ التوصية.", "Could not save the testimonial."), "bad");
     } finally {
       setSaving(false);
     }
@@ -358,12 +399,14 @@ export default function TestimonialsSection({
     <>
       <div className="adm-panel">
         <div className="adm-panel-head">
-          <h2>اطلبي توصية</h2>
-          <span className="adm-panel-title">رابط واحد لكل من تريدين</span>
+          <h2>{t("اطلبي توصية", "Ask for a testimonial")}</h2>
+          <span className="adm-panel-title">{t("رابط واحد لكل من تريدين", "One link for anyone you like")}</span>
         </div>
         <p className="adm-note">
-          أرسلي هذا الرابط لعملائك. يكتب كلٌّ منهم اسمه ومسمّاه الوظيفي وتوصيته وبريده، ويرفع صورته
-          إن أراد — وتصلك هنا لتراجعيها. لا يظهر شيء على الموقع قبل أن تنشريه أنتِ.
+          {t(
+            "أرسلي هذا الرابط لعملائك. يكتب كلٌّ منهم اسمه ومسمّاه الوظيفي وتوصيته وبريده، ويرفع صورته إن أراد — وتصلك هنا لتراجعيها. لا يظهر شيء على الموقع قبل أن تنشريه أنتِ.",
+            "Send this link to your clients. Each of them writes their name, job title, testimonial and email, and can upload a photo — it reaches you here for review. Nothing appears on the site until you publish it."
+          )}
         </p>
         {inviteUrl ? (
           <>
@@ -372,87 +415,98 @@ export default function TestimonialsSection({
                 dir="ltr"
                 readOnly
                 value={inviteUrl}
-                aria-label="رابط طلب التوصية"
+                aria-label={t("رابط طلب التوصية", "Testimonial request link")}
                 onFocus={(e) => e.currentTarget.select()}
                 className={manualCopy ? "manual" : undefined}
               />
-              <button className="btn btn-gold" onClick={() => copy(inviteUrl, "نُسخ الرابط ✓")}>
-                انسخي الرابط
+              <button className="btn btn-gold" onClick={() => copy(inviteUrl, t("نُسخ الرابط ✓", "Link copied ✓"))}>
+                {t("انسخي الرابط", "Copy link")}
               </button>
             </div>
             <div className="adm-invite-more">
               <button
                 className="adm-link"
-                onClick={() => copy(inviteMessage(inviteUrl), "نُسخت الرسالة مع الرابط ✓")}
+                onClick={() =>
+                  copy(inviteMessage(inviteUrl), t("نُسخت الرسالة مع الرابط ✓", "Message and link copied ✓"))
+                }
               >
-                انسخي رسالة جاهزة مع الرابط
+                {t("انسخي رسالة جاهزة مع الرابط", "Copy a ready-made Arabic message with the link")}
               </button>
               <a className="adm-link" href={inviteUrl} target="_blank" rel="noopener noreferrer">
-                افتحي الصفحة كما يراها العميل
+                {t("افتحي الصفحة كما يراها العميل", "Open the page as your client sees it")}
               </a>
             </div>
           </>
         ) : (
-          <Loading label="جارٍ تجهيز الرابط…" />
+          <Loading label={t("جارٍ تجهيز الرابط…", "Preparing the link…")} />
         )}
       </div>
 
       {pending.length > 0 && (
         <div className="adm-panel adm-panel-pending">
           <div className="adm-panel-head">
-            <h2>بانتظار مراجعتك</h2>
+            <h2>{t("بانتظار مراجعتك", "Waiting for your review")}</h2>
             <span className="adm-panel-title">
-              {pending.length === 1 ? "توصية واحدة" : `${pending.length} توصيات`} وصلت عبر الرابط
+              {plural(
+                pending.length,
+                {
+                  one: "توصية واحدة وصلت عبر الرابط",
+                  two: "# توصيات وصلت عبر الرابط",
+                  few: "# توصيات وصلت عبر الرابط",
+                  many: "# توصيات وصلت عبر الرابط",
+                },
+                { one: "1 testimonial arrived through the link", other: "# testimonials arrived through the link" }
+              )}
             </span>
           </div>
           <div className="adm-list">
-            {pending.map((t) => (
-              <article key={t.id} className="adm-rec">
+            {pending.map((item) => (
+              <article key={item.id} className="adm-rec">
                 <header className="adm-rec-head">
-                  {t.authorPhoto ? (
-                    <img className="adm-rec-photo" src={t.authorPhoto} alt="" />
+                  {item.authorPhoto ? (
+                    <img className="adm-rec-photo" src={item.authorPhoto} alt="" />
                   ) : (
                     <span className="adm-rec-photo empty" aria-hidden>
-                      {t.authorName.trim().charAt(0)}
+                      {item.authorName.trim().charAt(0)}
                     </span>
                   )}
                   <div className="adm-item-main">
-                    <p className="adm-item-title">{t.authorName}</p>
+                    <p className="adm-item-title">{item.authorName}</p>
                     <span className="adm-item-meta">
-                      {byline(t) && <span>{byline(t)}</span>}
-                      {t.submitterEmail && (
-                        <a className="adm-link" dir="ltr" href={`mailto:${t.submitterEmail}`}>
-                          {t.submitterEmail}
+                      {byline(item) && <span dir="auto">{byline(item)}</span>}
+                      {item.submitterEmail && (
+                        <a className="adm-link" dir="ltr" href={`mailto:${item.submitterEmail}`}>
+                          {item.submitterEmail}
                         </a>
                       )}
-                      {t.submittedAt && <span>{when(t.submittedAt)}</span>}
+                      {item.submittedAt && <span>{when(item.submittedAt)}</span>}
                     </span>
                   </div>
                 </header>
                 <p className="adm-rec-quote" dir="auto">
-                  {t.quoteAr}
+                  {item.quoteAr}
                 </p>
                 <div className="adm-rec-actions">
                   <button
                     className="btn btn-gold"
-                    onClick={() => approve(t)}
-                    disabled={busyId === t.id}
+                    onClick={() => approve(item)}
+                    disabled={busyId === item.id}
                   >
-                    انشريها على الموقع
+                    {t("انشريها على الموقع", "Publish to site")}
                   </button>
                   <button
                     className="adm-link"
-                    onClick={() => openEditor(draftOf(t))}
-                    disabled={busyId === t.id}
+                    onClick={() => openEditor(draftOf(item))}
+                    disabled={busyId === item.id}
                   >
-                    عدّليها أولًا
+                    {t("عدّليها أولًا", "Edit it first")}
                   </button>
                   <button
                     className="adm-link adm-link-danger"
-                    onClick={() => reject(t)}
-                    disabled={busyId === t.id}
+                    onClick={() => reject(item)}
+                    disabled={busyId === item.id}
                   >
-                    احذفيها
+                    {t("احذفيها", "Delete it")}
                   </button>
                 </div>
               </article>
@@ -463,70 +517,83 @@ export default function TestimonialsSection({
 
       <div className="adm-panel">
         <div className="adm-panel-head">
-          <h2>توصيات العملاء</h2>
-          <span className="adm-panel-title">الترتيب هنا هو ترتيب الظهور</span>
+          <h2>{t("توصيات العملاء", "Client testimonials")}</h2>
+          <span className="adm-panel-title">
+            {t("الترتيب هنا هو ترتيب الظهور", "The order here is the order they appear in")}
+          </span>
         </div>
 
         <p className="adm-note">
-          اسحبي التوصيات لتغيير ترتيبها على الموقع — يُحفظ الترتيب فور تغييره. ضعي أقوى توصية
-          أولًا؛ هي التي يقرأها أغلب الزوّار. أي تغيير هنا يظهر على الموقع خلال دقيقة، دون زر النشر.
+          {t(
+            "اسحبي التوصيات لتغيير ترتيبها على الموقع — يُحفظ الترتيب فور تغييره. ضعي أقوى توصية أولًا؛ هي التي يقرأها أغلب الزوّار. أي تغيير هنا يظهر على الموقع خلال دقيقة، دون زر النشر.",
+            "Drag the testimonials to change their order on the site — the order is saved as soon as you change it. Put the strongest testimonial first; it is the one most visitors read. Any change here shows on the site within a minute, without the Publish button."
+          )}
         </p>
 
         {loading ? (
-          <Loading label="جارٍ تحميل التوصيات…" />
+          <Loading label={t("جارٍ تحميل التوصيات…", "Loading testimonials…")} />
         ) : error ? (
           <LoadError message={error} onRetry={() => setTick((n) => n + 1)} />
         ) : live.length ? (
           <DragList
             items={live}
             onReorder={saveOrder}
-            renderItem={(t) => (
+            renderItem={(item) => (
               <div className="adm-dragrow-inner">
                 <div className="adm-item-main">
                   <button
                     type="button"
                     className="adm-item-open adm-item-title"
-                    onClick={() => openEditor(draftOf(t))}
+                    onClick={() => openEditor(draftOf(item))}
                   >
-                    {t.authorName}
+                    {item.authorName}
                   </button>
                   <span className="adm-item-meta">
-                    {byline(t) ? <span>{byline(t)}</span> : <span>بلا مسمّى وظيفي</span>}
-                    {absoluteUrl(t.sourceUrl) && (
+                    {byline(item) ? (
+                      <span dir="auto">{byline(item)}</span>
+                    ) : (
+                      <span>{t("بلا مسمّى وظيفي", "No job title")}</span>
+                    )}
+                    {absoluteUrl(item.sourceUrl) && (
                       <a
                         className="adm-link"
-                        href={absoluteUrl(t.sourceUrl) as string}
+                        href={absoluteUrl(item.sourceUrl) as string}
                         target="_blank"
                         rel="noopener noreferrer"
                       >
-                        المصدر على LinkedIn
+                        {t("المصدر على LinkedIn", "Source on LinkedIn")}
                       </a>
                     )}
-                    {!t.isVisible && <span>مخفيّة</span>}
+                    {!item.isVisible && <span>{t("مخفيّة", "Hidden")}</span>}
                   </span>
-                  <p className="adm-item-sub">{t.quoteAr}</p>
+                  <p className="adm-item-sub" dir="auto">
+                    {item.quoteAr}
+                  </p>
                 </div>
                 <div className="adm-item-actions">
                   <Toggle
-                    checked={t.isVisible}
-                    onChange={(v) => setVisible(t, v)}
-                    label={`إظهار توصية ${t.authorName} على الموقع`}
+                    checked={item.isVisible}
+                    onChange={(v) => setVisible(item, v)}
+                    label={t(
+                      `إظهار توصية ${item.authorName} على الموقع`,
+                      `Show ${item.authorName}'s testimonial on the site`
+                    )}
                   />
                   <button
                     type="button"
                     className="adm-link"
-                    onClick={() => openEditor(draftOf(t))}
-                    aria-label={`تحرير توصية ${t.authorName}`}
+                    onClick={() => openEditor(draftOf(item))}
+                    aria-label={t(`تحرير توصية ${item.authorName}`, `Edit ${item.authorName}'s testimonial`)}
                   >
-                    تحرير
+                    {t("تحرير", "Edit")}
                   </button>
                   <button
                     type="button"
                     className="adm-link adm-danger"
-                    onClick={() => remove(t)}
-                    aria-label={`حذف توصية ${t.authorName}`}
+                    onClick={() => remove(item)}
+                    aria-label={t(`حذف توصية ${item.authorName}`, `Delete ${item.authorName}'s testimonial`)}
                   >
-                    حذف
+                    {t("حذف", "Delete")}
                   </button>
                 </div>
               </div>
@@ -534,9 +601,12 @@ export default function TestimonialsSection({
           />
         ) : (
           <EmptyState
-            title="لا توجد توصيات بعد"
-            body="أرسلي رابط التوصيات أعلاه لعملائك، أو انسخي ما كتبوه عنك على LinkedIn وأضيفيه هنا باسم صاحبه ومسمّاه الوظيفي. التوصيات تظهر على الموقع بالترتيب الذي تضعينه."
-            actionLabel="أضيفي توصية"
+            title={t("لا توجد توصيات بعد", "No testimonials yet")}
+            body={t(
+              "أرسلي رابط التوصيات أعلاه لعملائك، أو انسخي ما كتبوه عنك على LinkedIn وأضيفيه هنا باسم صاحبه ومسمّاه الوظيفي. التوصيات تظهر على الموقع بالترتيب الذي تضعينه.",
+              "Send the testimonial link above to your clients, or copy what they wrote about you on LinkedIn and add it here with the author's name and job title. Testimonials appear on the site in the order you set."
+            )}
+            actionLabel={t("أضيفي توصية", "Add a testimonial")}
             onAction={() => openEditor(blankDraft())}
           />
         )}
@@ -547,34 +617,44 @@ export default function TestimonialsSection({
           open
           onClose={() => void closeEditor()}
           title={
-            draft.id === null ? "توصية جديدة" : draft.pending ? "مراجعة التوصية" : "تحرير التوصية"
+            draft.id === null
+              ? t("توصية جديدة", "New testimonial")
+              : draft.pending
+                ? t("مراجعة التوصية", "Review testimonial")
+                : t("تحرير التوصية", "Edit testimonial")
           }
           subtitle={
             draft.pending
-              ? "صحّحي خطأً إملائيًا إن وُجد، لكن اتركي الكلام كلامه — التوصية باسمه."
-              : "انقلي كلام صاحب التوصية كما كتبه، دون تحسينه."
+              ? t(
+                  "صحّحي خطأً إملائيًا إن وُجد، لكن اتركي الكلام كلامه — التوصية باسمه.",
+                  "Fix a typo if there is one, but leave the words as they wrote them — the testimonial carries their name."
+                )
+              : t(
+                  "انقلي كلام صاحب التوصية كما كتبه، دون تحسينه.",
+                  "Copy the author's words as they wrote them, without improving them."
+                )
           }
           width={780}
           footer={
             draft.pending ? (
               <>
                 <button className="btn btn-gold" onClick={() => save(true)} disabled={saving}>
-                  {saving ? "جارٍ الحفظ…" : "احفظي وانشريها"}
+                  {saving ? t("جارٍ الحفظ…", "Saving…") : t("احفظي وانشريها", "Save and publish")}
                 </button>
                 <button className="adm-link" onClick={() => save(false)} disabled={saving}>
-                  احفظي دون نشر
+                  {t("احفظي دون نشر", "Save without publishing")}
                 </button>
                 <button className="adm-link" onClick={() => void closeEditor()} disabled={saving}>
-                  إلغاء
+                  {t("إلغاء", "Cancel")}
                 </button>
               </>
             ) : (
             <>
               <button className="btn btn-gold" onClick={() => save()} disabled={saving}>
-                {saving ? "جارٍ الحفظ…" : "حفظ"}
+                {saving ? t("جارٍ الحفظ…", "Saving…") : t("حفظ", "Save")}
               </button>
               <button className="adm-link" onClick={() => void closeEditor()} disabled={saving}>
-                إلغاء
+                {t("إلغاء", "Cancel")}
               </button>
             </>
             )
@@ -582,15 +662,15 @@ export default function TestimonialsSection({
         >
           {draft.pending && draft.submitterEmail && (
             <p className="adm-note">
-              أرسلها{" "}
+              {t("أرسلها", "Sent by")}{" "}
               <a className="adm-link" dir="ltr" href={`mailto:${draft.submitterEmail}`}>
                 {draft.submitterEmail}
               </a>{" "}
-              — البريد لا يظهر على الموقع.
+              {t("— البريد لا يظهر على الموقع.", "— the email is not shown on the site.")}
             </p>
           )}
           <BilingualField
-            label="نصّ التوصية"
+            label={t("نصّ التوصية", "Testimonial text")}
             required
             error={errors.quoteAr}
             multiline
@@ -602,45 +682,59 @@ export default function TestimonialsSection({
           />
 
           <Field
-            label="اسم صاحب التوصية"
+            label={t("اسم صاحب التوصية", "Author's name")}
             required
             error={errors.authorName}
-            hint="اسم الشخص يُكتب كما يكتبه هو، ولا يُترجَم — بعض الأسماء بالحروف اللاتينية وبعضها بالعربية، وكلاهما صحيح هنا."
+            hint={t(
+              "اسم الشخص يُكتب كما يكتبه هو، ولا يُترجَم — بعض الأسماء بالحروف اللاتينية وبعضها بالعربية، وكلاهما صحيح هنا.",
+              "Write the name the way the person writes it, without translating it — some names are in Latin letters and some in Arabic, and both are fine here."
+            )}
           >
             <input
+              dir="auto"
               value={draft.authorName}
-              placeholder="مثال: Sarah Al-Otaibi أو سارة العتيبي"
+              placeholder={t("مثال: Sarah Al-Otaibi أو سارة العتيبي", "e.g. Sarah Al-Otaibi or سارة العتيبي")}
               onChange={(e) => patch({ authorName: e.target.value })}
             />
           </Field>
 
           <BilingualField
-            label="المسمّى الوظيفي"
+            label={t("المسمّى الوظيفي", "Job title")}
             valueAr={draft.authorTitleAr}
             valueEn={draft.authorTitleEn}
             onAr={(v) => patch({ authorTitleAr: v })}
             onEn={(v) => patch({ authorTitleEn: v })}
           />
 
-          <Field label="الشركة" hint="اسم جهة العمل كما هي معروفة، بلا ترجمة.">
+          <Field
+            label={t("الشركة", "Company")}
+            hint={t("اسم جهة العمل كما هي معروفة، بلا ترجمة.", "The employer's name as it is known, without translating it.")}
+          >
             <input
+              dir="auto"
               value={draft.company}
               onChange={(e) => patch({ company: e.target.value })}
             />
           </Field>
 
           <ImageField
-            label="الصورة الشخصية"
+            label={t("الصورة الشخصية", "Profile photo")}
             value={draft.authorPhoto}
             onChange={(url) => patch({ authorPhoto: url })}
             onError={(m) => toast(m, "bad")}
-            hint="صورة مربّعة صغيرة. اتركيها فارغة وستظهر التوصية بالاسم وحده."
+            hint={t(
+              "صورة مربّعة صغيرة. اتركيها فارغة وستظهر التوصية بالاسم وحده.",
+              "A small square photo. Leave it empty and the testimonial shows with the name only."
+            )}
           />
 
           <Field
-            label="رابط التوصية الأصلية على LinkedIn"
+            label={t("رابط التوصية الأصلية على LinkedIn", "Link to the original recommendation on LinkedIn")}
             error={errors.sourceUrl}
-            hint="يُستخدم للرجوع إلى المصدر عند الحاجة، ولا يظهر للزوّار."
+            hint={t(
+              "يُستخدم للرجوع إلى المصدر عند الحاجة، ولا يظهر للزوّار.",
+              "Used to go back to the source when needed. Visitors do not see it."
+            )}
           >
             <input
               dir="ltr"
@@ -653,15 +747,17 @@ export default function TestimonialsSection({
 
           {!draft.pending && (
           <div className="adm-field">
-            <span className="adm-field-label">الظهور على الموقع</span>
+            <span className="adm-field-label">{t("الظهور على الموقع", "Visibility on the site")}</span>
             <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
               <Toggle
                 checked={draft.isVisible}
                 onChange={(v) => patch({ isVisible: v })}
-                label="إظهار التوصية على الموقع"
+                label={t("إظهار التوصية على الموقع", "Show the testimonial on the site")}
               />
               <span className="adm-muted">
-                {draft.isVisible ? "ظاهرة للزوّار" : "مخفيّة عن الزوّار"}
+                {draft.isVisible
+                  ? t("ظاهرة للزوّار", "Visible to visitors")
+                  : t("مخفيّة عن الزوّار", "Hidden from visitors")}
               </span>
             </div>
           </div>

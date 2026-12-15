@@ -14,6 +14,7 @@ import {
 import { ImageField } from "../MediaPicker";
 import { RichText, emphasisOf } from "../RichText";
 import type { SectionProps } from "../types";
+import { t, useLang } from "../i18n";
 
 /* "الصفحات" — every string the public site renders, offered for editing.
 
@@ -23,9 +24,14 @@ import type { SectionProps } from "../types";
 
 type ContentType = "text" | "richtext" | "url" | "image";
 
+/* Names (page, section, field) arrive in both languages, `label`/`labelAr`
+   and `labelEn`, and are picked with t() at render, so switching language
+   needs no refetch. The texts themselves (defaultText, values) are content
+   and stay as written. */
 type PageRow = {
   key: string;
   label: string;
+  labelEn: string;
   route: string;
   fields: number;
   edited: number;
@@ -35,6 +41,7 @@ type FieldSpec = {
   sectionKey: string;
   contentKey: string;
   labelAr: string;
+  labelEn: string;
   selector: string;
   defaultText: string;
   contentType: ContentType;
@@ -44,10 +51,10 @@ type FieldSpec = {
   overridden: boolean;
 };
 
-type SectionGroup = { sectionKey: string; label: string; fields: FieldSpec[] };
+type SectionGroup = { sectionKey: string; label: string; labelEn: string; fields: FieldSpec[] };
 
 type PageDetail = {
-  page: { key: string; label: string; route: string };
+  page: { key: string; label: string; labelEn: string; route: string };
   sections: SectionGroup[];
 };
 
@@ -59,7 +66,12 @@ type Draft = { ar: string; en: string };
 
 const keyOf = (sectionKey: string, contentKey: string) => `${sectionKey}.${contentKey}`;
 
-export default function PageTextSection({ toast, confirm, intent }: SectionProps) {
+/** "1 field" / "3 fields": the English half of a counted phrase whose Arabic
+ *  stays exactly as it was written. */
+const fieldsEn = (n: number) => (n === 1 ? "1 field" : `${n} fields`);
+
+export default function PageTextSection({ toast, confirm, intent, onCountsChanged }: SectionProps) {
+  useLang();
   const [pages, setPages] = useState<PageRow[]>([]);
   const [pagesLoading, setPagesLoading] = useState(true);
   const [pagesError, setPagesError] = useState("");
@@ -93,7 +105,11 @@ export default function PageTextSection({ toast, confirm, intent }: SectionProps
       })
       .catch((e: unknown) => {
         if (!cancelled) {
-          setPagesError(e instanceof RpcError ? e.message : "تعذّر تحميل قائمة الصفحات.");
+          setPagesError(
+            e instanceof RpcError
+              ? e.message
+              : t("تعذّر تحميل قائمة الصفحات.", "Could not load the list of pages.")
+          );
         }
       })
       .finally(() => {
@@ -140,7 +156,11 @@ export default function PageTextSection({ toast, confirm, intent }: SectionProps
       .catch((e: unknown) => {
         if (!cancelled) {
           setDetail(null);
-          setDetailError(e instanceof RpcError ? e.message : "تعذّر تحميل نصوص هذه الصفحة.");
+          setDetailError(
+            e instanceof RpcError
+              ? e.message
+              : t("تعذّر تحميل نصوص هذه الصفحة.", "Could not load the text of this page.")
+          );
         }
       })
       .finally(() => {
@@ -196,7 +216,10 @@ export default function PageTextSection({ toast, confirm, intent }: SectionProps
       changed.length &&
       !(await confirmDiscard(
         confirm,
-        `على صفحة «${detail?.page.label ?? ""}» تعديلات لم تُحفظ بعد. هل تنتقلين وتتركينها؟`
+        t(
+          `على صفحة «${detail?.page.label ?? ""}» تعديلات لم تُحفظ بعد. هل تنتقلين وتتركينها؟`,
+          `The “${detail?.page.labelEn ?? ""}” page has unsaved changes. Leave it and discard them?`
+        )
       ))
     ) {
       return;
@@ -240,14 +263,19 @@ export default function PageTextSection({ toast, confirm, intent }: SectionProps
       });
       toast(
         r.cleared
-          ? `حُفظ ${r.saved} حقلًا، وأُرجع ${r.cleared} إلى النص الأصلي ✓`
-          : `حُفظ ${r.saved} حقلًا ✓`
+          ? t(
+              `حُفظ ${r.saved} حقلًا، وأُرجع ${r.cleared} إلى النص الأصلي ✓`,
+              `Saved ${fieldsEn(r.saved)} and restored ${r.cleared} to the original text ✓`
+            )
+          : t(`حُفظ ${r.saved} حقلًا ✓`, `Saved ${fieldsEn(r.saved)} ✓`)
       );
       setJustSaved(true);
       setDetailNonce((n) => n + 1);
       setPagesNonce((n) => n + 1);
+      // The header's «نشر» count, right away rather than at the next poll.
+      onCountsChanged();
     } catch (e) {
-      toast(e instanceof RpcError ? e.message : "تعذّر حفظ التعديلات.", "bad");
+      toast(e instanceof RpcError ? e.message : t("تعذّر حفظ التعديلات.", "Could not save the changes."), "bad");
     } finally {
       setSaving(false);
     }
@@ -256,35 +284,44 @@ export default function PageTextSection({ toast, confirm, intent }: SectionProps
   const resetPage = async () => {
     if (!detail) return;
     const ok = await confirm(
-      `سيُحذف كل تعديل نصّي على صفحة «${detail.page.label}» وتعود إلى نصوصها الأصلية. هل تريدين المتابعة؟`,
-      { confirmLabel: "أرجعي الصفحة", danger: true }
+      t(
+        `سيُحذف كل تعديل نصّي على صفحة «${detail.page.label}» وتعود إلى نصوصها الأصلية. هل تريدين المتابعة؟`,
+        `Every text edit on the “${detail.page.labelEn}” page will be deleted and the page will go back to its original text. Continue?`
+      ),
+      { confirmLabel: t("أرجعي الصفحة", "Restore page"), danger: true }
     );
     if (!ok) return;
     try {
       const r = await rpc.pageContent.reset<{ cleared: number }>({ pageKey: detail.page.key });
       toast(
         r.cleared
-          ? `أُرجعت ${r.cleared} من الحقول إلى نصوصها الأصلية ✓`
-          : "لا توجد تعديلات محفوظة على هذه الصفحة."
+          ? t(
+              `أُرجعت ${r.cleared} من الحقول إلى نصوصها الأصلية ✓`,
+              `Restored ${fieldsEn(r.cleared)} to the original text ✓`
+            )
+          : t("لا توجد تعديلات محفوظة على هذه الصفحة.", "This page has no saved edits.")
       );
       setDetailNonce((n) => n + 1);
       setPagesNonce((n) => n + 1);
+      onCountsChanged();
     } catch (e) {
-      toast(e instanceof RpcError ? e.message : "تعذّر إرجاع الصفحة.", "bad");
+      toast(e instanceof RpcError ? e.message : t("تعذّر إرجاع الصفحة.", "Could not restore the page."), "bad");
     }
   };
 
   return (
     <>
       <p className="adm-note">
-        التعديلات تظهر على الموقع بعد الضغط على «نشر على الموقع» في الأعلى. الحقل الفارغ يعني
-        «اتركي النص كما هو مبني على الموقع».
+        {t(
+          "التعديلات تظهر على الموقع بعد الضغط على «نشر على الموقع» في الأعلى. الحقل الفارغ يعني «اتركي النص كما هو مبني على الموقع».",
+          "Changes appear on the site after you press “Publish to site” at the top. An empty field means “leave the text as it is built into the site”."
+        )}
       </p>
 
       <div className="adm-split">
         <aside className="adm-panel">
           <div className="adm-panel-head">
-            <h2 className="adm-panel-title">صفحات الموقع</h2>
+            <h2 className="adm-panel-title">{t("صفحات الموقع", "Site pages")}</h2>
           </div>
 
           {pagesError && pages.length > 0 && (
@@ -294,7 +331,7 @@ export default function PageTextSection({ toast, confirm, intent }: SectionProps
           )}
 
           {pagesLoading && !pages.length ? (
-            <Loading label="جارٍ تحميل الصفحات…" />
+            <Loading label={t("جارٍ تحميل الصفحات…", "Loading pages…")} />
           ) : pagesError && !pages.length ? (
             <LoadError message={pagesError} onRetry={() => setPagesNonce((n) => n + 1)} />
           ) : pages.length ? (
@@ -309,12 +346,14 @@ export default function PageTextSection({ toast, confirm, intent }: SectionProps
                   onClick={() => void pickPage(p.key)}
                 >
                   <span className="adm-item-main">
-                    <span className="adm-item-title">{p.label}</span>
+                    <span className="adm-item-title">{t(p.label, p.labelEn)}</span>
                     <span className="adm-item-sub" dir="ltr">
                       {p.route}
                     </span>
                     <span className="adm-item-meta">
-                      {p.edited > 0 ? `${p.edited} من ${p.fields} محرّرة` : `${p.fields} حقلًا`}
+                      {p.edited > 0
+                        ? t(`${p.edited} من ${p.fields} محرّرة`, `${p.edited} of ${p.fields} edited`)
+                        : t(`${p.fields} حقلًا`, fieldsEn(p.fields))}
                     </span>
                   </span>
                 </button>
@@ -322,9 +361,12 @@ export default function PageTextSection({ toast, confirm, intent }: SectionProps
             </div>
           ) : (
             <EmptyState
-              title="لا صفحات قابلة للتعديل"
-              body="لم يعثر النظام على أي صفحة مسجّلة في فهرس الموقع. حدّثي القائمة، وإن استمرت فارغة فالمشكلة في إعداد الموقع لا في اللوحة."
-              actionLabel="تحديث القائمة"
+              title={t("لا صفحات قابلة للتعديل", "No editable pages")}
+              body={t(
+                "لم يعثر النظام على أي صفحة مسجّلة في فهرس الموقع. حدّثي القائمة، وإن استمرت فارغة فالمشكلة في إعداد الموقع لا في اللوحة.",
+                "No page was found in the site's catalogue. Refresh the list; if it stays empty, the problem is in the site's setup, not in the dashboard."
+              )}
+              actionLabel={t("تحديث القائمة", "Refresh list")}
               onAction={() => setPagesNonce((n) => n + 1)}
             />
           )}
@@ -338,7 +380,7 @@ export default function PageTextSection({ toast, confirm, intent }: SectionProps
           )}
 
           {detailLoading && !detail ? (
-            <Loading label="جارٍ تحميل نصوص الصفحة…" />
+            <Loading label={t("جارٍ تحميل نصوص الصفحة…", "Loading the page text…")} />
           ) : detailError && !detail ? (
             <LoadError message={detailError} onRetry={() => setDetailNonce((n) => n + 1)} />
           ) : detail ? (
@@ -346,14 +388,14 @@ export default function PageTextSection({ toast, confirm, intent }: SectionProps
               <div className="adm-panel">
                 <div className="adm-panel-head">
                   <div>
-                    <h2>{detail.page.label}</h2>
+                    <h2>{t(detail.page.label, detail.page.labelEn)}</h2>
                     <p className="adm-item-meta" dir="ltr" style={{ margin: "4px 0 0" }}>
                       {detail.page.route}
                     </p>
                   </div>
                   <div className="adm-item-actions">
                     <button type="button" className="adm-link adm-danger" onClick={resetPage}>
-                      إرجاع الصفحة بالكامل
+                      {t("إرجاع الصفحة بالكامل", "Restore the whole page")}
                     </button>
                   </div>
                 </div>
@@ -363,7 +405,7 @@ export default function PageTextSection({ toast, confirm, intent }: SectionProps
                 detail.sections.map((s) => (
                   <section className="adm-panel" key={s.sectionKey}>
                     <div className="adm-panel-head">
-                      <h2 className="adm-panel-title">{s.label}</h2>
+                      <h2 className="adm-panel-title">{t(s.label, s.labelEn)}</h2>
                     </div>
                     {s.fields.map((f) => {
                       const k = keyOf(s.sectionKey, f.contentKey);
@@ -382,8 +424,11 @@ export default function PageTextSection({ toast, confirm, intent }: SectionProps
                 ))
               ) : (
                 <EmptyState
-                  title="لا نصوص قابلة للتعديل هنا"
-                  body="هذه الصفحة لا تحتوي على أي نص مسجّل في فهرس الموقع بعد. اختاري صفحة أخرى من القائمة."
+                  title={t("لا نصوص قابلة للتعديل هنا", "No editable text here")}
+                  body={t(
+                    "هذه الصفحة لا تحتوي على أي نص مسجّل في فهرس الموقع بعد. اختاري صفحة أخرى من القائمة.",
+                    "This page has no text in the site's catalogue yet. Choose another page from the list."
+                  )}
                 />
               )}
 
@@ -392,13 +437,16 @@ export default function PageTextSection({ toast, confirm, intent }: SectionProps
                 saving={saving}
                 justSaved={justSaved}
                 onSave={save}
-                idleLabel="كل شيء محفوظ على هذه الصفحة"
+                idleLabel={t("كل شيء محفوظ على هذه الصفحة", "Everything on this page is saved")}
               />
             </>
           ) : (
             <EmptyState
-              title="اختاري صفحة"
-              body="كل نص مكتوب على الموقع موجود هنا مرتّبًا حسب الصفحة والقسم. اختاري صفحة من القائمة لتظهر نصوصها."
+              title={t("اختاري صفحة", "Choose a page")}
+              body={t(
+                "كل نص مكتوب على الموقع موجود هنا مرتّبًا حسب الصفحة والقسم. اختاري صفحة من القائمة لتظهر نصوصها.",
+                "Every piece of text on the site is here, arranged by page and section. Choose a page from the list to see its text."
+              )}
             />
           )}
         </div>
@@ -420,11 +468,20 @@ function FieldRow({
   onClear: () => void;
   onError: (message: string) => void;
 }) {
+  useLang();
   const id = useId();
+  const label = t(field.labelAr, field.labelEn);
 
   const hints: string[] = [];
-  if (field.contentType === "image") hints.push(`الصورة الأصلية على الموقع: ${field.defaultText}`);
-  if (field.overridden && field.updatedAt) hints.push(`آخر تعديل ${relativeTime(field.updatedAt)}`);
+  if (field.contentType === "image") {
+    hints.push(
+      t(`الصورة الأصلية على الموقع: ${field.defaultText}`, `Original image on the site: ${field.defaultText}`)
+    );
+  }
+  if (field.overridden && field.updatedAt) {
+    const when = relativeTime(field.updatedAt);
+    hints.push(t(`آخر تعديل ${when}`, `Last edited ${when}`));
+  }
 
   /* Only offer the reset when there is something to reset. Now that every
      box opens pre-filled, "not empty" is true of nearly every field. */
@@ -434,7 +491,7 @@ function FieldRow({
     return (
       <>
         <ImageField
-          label={field.labelAr}
+          label={label}
           value={value || null}
           onChange={(url) => onChange(url ?? "")}
           onError={onError}
@@ -442,9 +499,9 @@ function FieldRow({
         />
         {resettable && (
           <div style={{ display: "flex", alignItems: "center", gap: 10, margin: "0 0 14px" }}>
-            {field.overridden && <span className="adm-chip">محرّر</span>}
+            {field.overridden && <span className="adm-chip">{t("محرّر", "Edited")}</span>}
             <button type="button" className="adm-link" onClick={onClear}>
-              إرجاع الأصل
+              {t("إرجاع الأصل", "Restore original")}
             </button>
           </div>
         )}
@@ -455,10 +512,10 @@ function FieldRow({
   return (
     <div className="adm-field">
       <label className="adm-field-label" htmlFor={id}>
-        {field.labelAr}
+        {label}
         {field.overridden && (
           <span className="adm-chip" style={{ marginInlineStart: 8 }}>
-            محرّر
+            {t("محرّر", "Edited")}
           </span>
         )}
       </label>
@@ -468,7 +525,7 @@ function FieldRow({
           value={value}
           onChange={onChange}
           emphasis={emphasisOf(field.defaultText)}
-          ariaLabel={field.labelAr}
+          ariaLabel={label}
         />
       ) : (
         <input
@@ -493,7 +550,7 @@ function FieldRow({
           style={{ justifySelf: "start" }}
           onClick={onClear}
         >
-          إرجاع الأصل
+          {t("إرجاع الأصل", "Restore original")}
         </button>
       )}
     </div>

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { adminProcedure, errors, pageSlice, type Router } from "../core";
 import { dbq, one, tx } from "@/lib/db";
+import { tr } from "@/lib/i18nServer";
 
 /* The blog.
 
@@ -13,7 +14,19 @@ import { dbq, one, tx } from "@/lib/db";
 const slugRx = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 const articleInput = {
-  slug: z.string().trim().min(1).max(255).regex(slugRx, "الرابط يقبل حروفًا لاتينية صغيرة وأرقامًا وشرطات فقط."),
+  // Built at import: tr() records the pair and the route translates it on the way out.
+  slug: z
+    .string()
+    .trim()
+    .min(1)
+    .max(255)
+    .regex(
+      slugRx,
+      tr(
+        "الرابط يقبل حروفًا لاتينية صغيرة وأرقامًا وشرطات فقط.",
+        "The link takes lowercase Latin letters, numbers and hyphens only."
+      )
+    ),
   titleAr: z.string().trim().min(1).max(500),
   titleEn: z.string().trim().max(500).nullable().optional(),
   excerptAr: z.string().max(2000).nullable().optional(),
@@ -135,7 +148,7 @@ export const articlesRouter: Router = {
     input: z.object({ id: z.number().int().positive() }),
     handler: async ({ id }) => {
       const row = await one(`SELECT ${COLS} FROM articles WHERE id = $1`, [id]);
-      if (!row) throw errors.notFound("المقال غير موجود.");
+      if (!row) throw errors.notFound(tr("المقال غير موجود.", "Article not found."));
       return row;
     },
   }),
@@ -144,7 +157,7 @@ export const articlesRouter: Router = {
     input: z.object(articleInput),
     handler: async (input, ctx) => {
       const clash = await one(`SELECT id FROM articles WHERE slug = $1`, [input.slug]);
-      if (clash) throw errors.conflict("هذا الرابط مستخدم في مقال آخر.");
+      if (clash) throw errors.conflict(tr("هذا الرابط مستخدم في مقال آخر.", "Another article already uses this link."));
       const publishedAt =
         input.status === "published" ? input.publishedAt || new Date().toISOString() : input.publishedAt ?? null;
       const row = await one(
@@ -189,14 +202,14 @@ export const articlesRouter: Router = {
         `SELECT slug, status, "publishedAt" FROM articles WHERE id = $1`,
         [data.id]
       );
-      if (!current) throw errors.notFound("المقال غير موجود.");
+      if (!current) throw errors.notFound(tr("المقال غير موجود.", "Article not found."));
 
       if (typeof data.slug === "string" && data.slug !== current.slug) {
         const clash = await one(`SELECT id FROM articles WHERE slug = $1 AND id <> $2`, [
           data.slug,
           data.id,
         ]);
-        if (clash) throw errors.conflict("هذا الرابط مستخدم في مقال آخر.");
+        if (clash) throw errors.conflict(tr("هذا الرابط مستخدم في مقال آخر.", "Another article already uses this link."));
       }
 
       const sets: string[] = [];
@@ -221,7 +234,7 @@ export const articlesRouter: Router = {
       if (data.status === "published" && data.scheduledAt === undefined) {
         push("scheduledAt", null);
       }
-      if (!sets.length) throw errors.badRequest("لا يوجد ما يُحفَظ.");
+      if (!sets.length) throw errors.badRequest(tr("لا يوجد ما يُحفَظ.", "There is nothing to save."));
 
       const row = await one(
         `UPDATE articles SET ${sets.join(", ")} WHERE id = $1 RETURNING ${COLS}`,
@@ -235,7 +248,7 @@ export const articlesRouter: Router = {
     input: z.object({ id: z.number().int().positive() }),
     handler: async ({ id }) => {
       const deleted = await deleteArticles([id]);
-      if (!deleted) throw errors.notFound("المقال غير موجود.");
+      if (!deleted) throw errors.notFound(tr("المقال غير موجود.", "Article not found."));
       return { ok: true };
     },
   }),
@@ -275,7 +288,7 @@ export const articlesRouter: Router = {
         `SELECT ${COLS} FROM articles WHERE id = $1`,
         [id]
       );
-      if (!src) throw errors.notFound("المقال غير موجود.");
+      if (!src) throw errors.notFound(tr("المقال غير موجود.", "Article not found."));
       let slug = `${src.slug}-copy`;
       for (let i = 2; await one(`SELECT id FROM articles WHERE slug = $1`, [slug]); i++) {
         slug = `${src.slug}-copy-${i}`;

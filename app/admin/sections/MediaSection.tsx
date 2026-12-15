@@ -18,6 +18,7 @@ import {
 } from "../ui";
 import { MediaThumb, UploadZone, useMediaLibrary, type MediaAsset } from "../MediaPicker";
 import { IconCopy, IconTrash } from "../icons";
+import { plural, t, useLang } from "../i18n";
 
 /* The media library.
 
@@ -34,14 +35,19 @@ type LibraryAsset = MediaAsset & { altEn?: string | null; createdAt?: string | n
 const isImage = (a: LibraryAsset) => a.mimeType.startsWith("image/");
 const isPdf = (a: LibraryAsset) => a.mimeType === "application/pdf";
 
+/** Called while rendering, so it follows the language of the moment. */
 function fileCount(n: number): string {
-  if (n === 1) return "ملف واحد";
-  if (n === 2) return "ملفان";
-  if (n <= 10) return `${n} ملفات`;
-  return `${n} ملفًا`;
+  // Zero keeps its old wording, «0 ملفات»; plural() would say «0 ملفًا».
+  if (n === 0) return t("0 ملفات", "0 files");
+  return plural(
+    n,
+    { one: "ملف واحد", two: "ملفان", few: "# ملفات", many: "# ملفًا" },
+    { one: "1 file", other: "# files" }
+  );
 }
 
 export default function MediaSection({ toast, confirm, newNonce }: SectionProps) {
+  useLang(); // redraw in the other language when it is switched
   const { items, total, totalBytes, loading, error, reload } = useMediaLibrary();
   const [search, setSearch] = useState("");
   const [kind, setKind] = useState<Kind>("all");
@@ -63,8 +69,8 @@ export default function MediaSection({ toast, confirm, newNonce }: SectionProps)
       skipFirstSearch.current = false;
       return;
     }
-    const t = setTimeout(() => reload(query), 300);
-    return () => clearTimeout(t);
+    const timer = setTimeout(() => reload(query), 300);
+    return () => clearTimeout(timer);
   }, [query, reload]);
 
   const openFilePicker = useCallback(() => {
@@ -118,12 +124,18 @@ export default function MediaSection({ toast, confirm, newNonce }: SectionProps)
     try {
       if (!navigator.clipboard) throw new Error("no clipboard");
       await navigator.clipboard.writeText(url);
-      toast("نُسخ الرابط ✓");
+      toast(t("نُسخ الرابط ✓", "Link copied ✓"));
     } catch {
       // The clipboard API is unavailable outside a secure context and inside
       // some embedded browsers; leave a selectable field rather than a dead button.
       setManualCopy(true);
-      toast("تعذّر النسخ تلقائيًا — انسخي الرابط من الحقل الظاهر.", "bad");
+      toast(
+        t(
+          "تعذّر النسخ تلقائيًا — انسخي الرابط من الحقل الظاهر.",
+          "Could not copy automatically — copy the link from the field shown."
+        ),
+        "bad"
+      );
     }
   };
 
@@ -139,10 +151,10 @@ export default function MediaSection({ toast, confirm, newNonce }: SectionProps)
         altEn: altEn.trim(),
       });
       setSelected(row);
-      toast("حُفظ النص البديل ✓");
+      toast(t("حُفظ النص البديل ✓", "Alt text saved ✓"));
       reload(query);
     } catch (e) {
-      toast(e instanceof RpcError ? e.message : "تعذّر حفظ النص البديل.", "bad");
+      toast(e instanceof RpcError ? e.message : t("تعذّر حفظ النص البديل.", "Could not save the alt text."), "bad");
     } finally {
       setSaving(false);
     }
@@ -151,17 +163,20 @@ export default function MediaSection({ toast, confirm, newNonce }: SectionProps)
   const remove = async () => {
     if (!selected) return;
     const ok = await confirm(
-      `سيُحذف «${selected.fileName}» نهائيًا. إن كان مستخدمًا في صفحة أو مقال على الموقع فسيختفي من مكانه هناك ولن يظهر بديل عنه.`,
-      { confirmLabel: "احذفي الملف", danger: true }
+      t(
+        `سيُحذف «${selected.fileName}» نهائيًا. إن كان مستخدمًا في صفحة أو مقال على الموقع فسيختفي من مكانه هناك ولن يظهر بديل عنه.`,
+        `“${selected.fileName}” will be deleted permanently. If it is used on a page or in an article on the site, it will disappear from there and nothing will take its place.`
+      ),
+      { confirmLabel: t("احذفي الملف", "Delete file"), danger: true }
     );
     if (!ok) return;
     try {
       await rpc.media.delete<{ ok: boolean }>({ id: selected.id });
       setSelected(null);
-      toast("حُذف الملف ✓");
+      toast(t("حُذف الملف ✓", "File deleted ✓"));
       reload(query);
     } catch (e) {
-      toast(e instanceof RpcError ? e.message : "تعذّر حذف الملف.", "bad");
+      toast(e instanceof RpcError ? e.message : t("تعذّر حذف الملف.", "Could not delete the file."), "bad");
     }
   };
 
@@ -172,7 +187,7 @@ export default function MediaSection({ toast, confirm, newNonce }: SectionProps)
       <div ref={dropRef}>
         <UploadZone
           onUploaded={() => {
-            toast("تم الرفع ✓");
+            toast(t("تم الرفع ✓", "Uploaded ✓"));
             reload(query);
           }}
           onError={(m) => toast(m, "bad")}
@@ -181,21 +196,25 @@ export default function MediaSection({ toast, confirm, newNonce }: SectionProps)
 
       <div className="adm-panel">
         <div className="adm-panel-head">
-          <h2>الملفات المرفوعة</h2>
+          <h2>{t("الملفات المرفوعة", "Uploaded files")}</h2>
           <p className="adm-muted">
             {fileCount(total)} · {formatBytes(totalBytes)}
-            {loading && assets.length > 0 ? " · جارٍ التحديث…" : ""}
+            {loading && assets.length > 0 ? t(" · جارٍ التحديث…", " · Updating…") : ""}
           </p>
         </div>
 
-        <Toolbar search={search} onSearch={setSearch} placeholder="بحث بالاسم أو النص البديل…">
+        <Toolbar
+          search={search}
+          onSearch={setSearch}
+          placeholder={t("بحث بالاسم أو النص البديل…", "Search by name or alt text…")}
+        >
           <Segmented<Kind>
             value={kind}
             onChange={setKind}
-            ariaLabel="نوع الملف"
+            ariaLabel={t("نوع الملف", "File type")}
             options={[
-              { value: "all", label: "الكل", count: assets.length },
-              { value: "image", label: "صور", count: counts.images },
+              { value: "all", label: t("الكل", "All"), count: assets.length },
+              { value: "image", label: t("صور", "Images"), count: counts.images },
               { value: "pdf", label: "PDF", count: counts.pdfs },
             ]}
           />
@@ -235,9 +254,12 @@ export default function MediaSection({ toast, confirm, newNonce }: SectionProps)
           </div>
         ) : filtering ? (
           <EmptyState
-            title="لا ملفات مطابقة"
-            body="لا يوجد في المكتبة ملف يطابق البحث أو نوع الملف المختار. جرّبي كلمة أخرى أو اعرضي الكل."
-            actionLabel="عرض كل الملفات"
+            title={t("لا ملفات مطابقة", "No matching files")}
+            body={t(
+              "لا يوجد في المكتبة ملف يطابق البحث أو نوع الملف المختار. جرّبي كلمة أخرى أو اعرضي الكل.",
+              "No file in the library matches the search or the chosen file type. Try another word or show all files."
+            )}
+            actionLabel={t("عرض كل الملفات", "Show all files")}
             onAction={() => {
               setSearch("");
               setKind("all");
@@ -245,9 +267,12 @@ export default function MediaSection({ toast, confirm, newNonce }: SectionProps)
           />
         ) : (
           <EmptyState
-            title="المكتبة فارغة"
-            body="هنا تُحفظ كل الصور والملفات المرفوعة، فترفعين الصورة مرة واحدة وتستخدمينها في المقالات والخدمات وإعدادات الموقع دون إعادة رفعها."
-            actionLabel="رفع أول ملف"
+            title={t("المكتبة فارغة", "The library is empty")}
+            body={t(
+              "هنا تُحفظ كل الصور والملفات المرفوعة، فترفعين الصورة مرة واحدة وتستخدمينها في المقالات والخدمات وإعدادات الموقع دون إعادة رفعها.",
+              "Every uploaded image and file is kept here, so you upload an image once and use it in articles, services and site settings without uploading it again."
+            )}
+            actionLabel={t("رفع أول ملف", "Upload the first file")}
             onAction={openFilePicker}
           />
         )}
@@ -256,16 +281,16 @@ export default function MediaSection({ toast, confirm, newNonce }: SectionProps)
       <Dialog
         open={!!selected}
         onClose={() => void closeDetail()}
-        title="تفاصيل الملف"
+        title={t("تفاصيل الملف", "File details")}
         subtitle={selected?.fileName}
         width={720}
         footer={
           <>
             <button className="btn btn-gold" onClick={saveAlt} disabled={saving}>
-              {saving ? "جارٍ الحفظ…" : "حفظ"}
+              {saving ? t("جارٍ الحفظ…", "Saving…") : t("حفظ", "Save")}
             </button>
             <button className="adm-link adm-danger" onClick={remove}>
-              <IconTrash /> حذف
+              <IconTrash /> {t("حذف", "Delete")}
             </button>
           </>
         }
@@ -290,11 +315,11 @@ export default function MediaSection({ toast, confirm, newNonce }: SectionProps)
 
             <div className="adm-kv" style={{ margin: "16px 0" }}>
               <div>
-                <span>النوع</span>
+                <span>{t("النوع", "Type")}</span>
                 <b dir="ltr">{selected.mimeType}</b>
               </div>
               <div>
-                <span>الأبعاد</span>
+                <span>{t("الأبعاد", "Dimensions")}</span>
                 <b dir="ltr">
                   {selected.width && selected.height
                     ? `${selected.width}×${selected.height}`
@@ -302,17 +327,17 @@ export default function MediaSection({ toast, confirm, newNonce }: SectionProps)
                 </b>
               </div>
               <div>
-                <span>الحجم</span>
+                <span>{t("الحجم", "Size")}</span>
                 <b>{formatBytes(selected.sizeBytes)}</b>
               </div>
               <div>
-                <span>تاريخ الرفع</span>
+                <span>{t("تاريخ الرفع", "Uploaded on")}</span>
                 <b>{formatDate(selected.createdAt)}</b>
               </div>
             </div>
 
             <div className="adm-field">
-              <span className="adm-field-label">الرابط العلني</span>
+              <span className="adm-field-label">{t("الرابط العلني", "Public link")}</span>
               <p className="adm-code">{selected.url}</p>
               <div style={{ display: "flex", gap: 10, alignItems: "center", marginTop: 8 }}>
                 <button
@@ -320,35 +345,38 @@ export default function MediaSection({ toast, confirm, newNonce }: SectionProps)
                   className="btn btn-ghost"
                   onClick={() => copyUrl(selected.url)}
                 >
-                  <IconCopy /> نسخ الرابط
+                  <IconCopy /> {t("نسخ الرابط", "Copy link")}
                 </button>
                 {manualCopy && (
                   <input
                     dir="ltr"
                     readOnly
                     value={selected.url}
-                    aria-label="الرابط العلني للنسخ اليدوي"
+                    aria-label={t("الرابط العلني للنسخ اليدوي", "Public link, to copy by hand")}
                     onFocus={(e) => e.currentTarget.select()}
                     style={{ flex: 1, minWidth: 160 }}
                   />
                 )}
               </div>
               <small className="adm-field-hint">
-                هذا هو الرابط الذي يستخدمه الموقع لعرض الملف.
+                {t("هذا هو الرابط الذي يستخدمه الموقع لعرض الملف.", "This is the link the site uses to show the file.")}
               </small>
             </div>
 
             <div style={{ marginTop: 16 }}>
               <BilingualField
-                label="النص البديل"
+                label={t("النص البديل", "Alt text")}
                 valueAr={altAr}
                 valueEn={altEn}
                 onAr={setAltAr}
                 onEn={setAltEn}
                 multiline
                 rows={2}
-                placeholder="وصف مختصر لما تُظهره الصورة"
-                hint="يقرأه من يتصفّح الموقع بقارئ شاشة، ويظهر مكان الصورة إن تعذّر تحميلها. اتركيه فارغًا إن كانت الصورة زخرفية فقط."
+                placeholder={t("وصف مختصر لما تُظهره الصورة", "A short description of what the image shows")}
+                hint={t(
+                  "يقرأه من يتصفّح الموقع بقارئ شاشة، ويظهر مكان الصورة إن تعذّر تحميلها. اتركيه فارغًا إن كانت الصورة زخرفية فقط.",
+                  "Read aloud to people who use a screen reader on the site, and shown in place of the image if it cannot load. Leave it empty if the image is only decorative."
+                )}
               />
             </div>
           </>

@@ -617,6 +617,30 @@ await check("ingest a pageview with event_data", async () => {
   assert(rows[0].n === 3, `${rows[0].n} events`);
 });
 
+await check("a page view's repeated leave pings update one row (the ingest's UPDATE)", async () => {
+  // Same statement as app/api/track/route.ts: totals arrive on every hide.
+  const upd = `UPDATE events
+      SET duration = GREATEST(COALESCE(duration, 0), COALESCE($4::int, 0)),
+          event_data = $5::jsonb,
+          ts = now()
+    WHERE visitor_id = $1 AND ts > now() - interval '12 hours'
+      AND type = 'leave' AND session_id = $2 AND event_data->>'pv' = $3
+    RETURNING id`;
+  await db.query(
+    `INSERT INTO events (session_id, visitor_id, type, path, duration, event_data)
+     VALUES ('lv-s','lv-v','leave','/blog/live/',20,'{"scroll":30,"pv":"pv1"}')`
+  );
+  const second = await db.query(upd, ["lv-v", "lv-s", "pv1", 380, JSON.stringify({ scroll: 100, pv: "pv1" })]);
+  assert(second.rows.length === 1, "the second ping did not find its row");
+  const other = await db.query(upd, ["lv-v", "lv-s", "pv2", 5, JSON.stringify({ scroll: 10, pv: "pv2" })]);
+  assert(other.rows.length === 0, "a different page view updated the first one's row");
+  const { rows } = await db.query(
+    `SELECT duration, event_data->>'scroll' AS scroll FROM events WHERE session_id = 'lv-s'`
+  );
+  assert(rows.length === 1 && rows[0].duration === 380 && rows[0].scroll === "100", JSON.stringify(rows));
+  await db.query(`DELETE FROM events WHERE session_id = 'lv-s'`);
+});
+
 await check("the overview aggregates all run", async () => {
   const where = `ts > now() - ($1::int * interval '1 day')`;
   const params = [30];
@@ -1445,10 +1469,7 @@ await check("analytics.articlePerformance: one row per article, read-through as 
   assert(it.readThrough === 0.5, `one of two reads reached 75%: ${it.readThrough}`);
 });
 
-await check("analytics.summary keeps its shape, and the inputs are validated", async () => {
-  const s = await call("analytics.summary", {});
-  allNumbers(s, "analytics.summary");
-  assert(s.views === 5 && s.visitors === 2, `last 30 days ${show(s)}`);
+await check("analytics inputs are validated", async () => {
   for (const bad of [{ days: -1 }, { days: 1.5 }, { days: "7" }]) {
     let rejected = false;
     try {
@@ -1460,18 +1481,17 @@ await check("analytics.summary keeps its shape, and the inputs are validated", a
   }
 });
 
-await check("dashboard.summary: badge counts are numbers, drafts exclude scheduled", async () => {
+await check("dashboard.summary: badge counts only, drafts exclude scheduled", async () => {
   const s = await call("dashboard.summary", {});
-  numbers(s, ["views30d", "visitors30d", "published", "drafts", "scheduled", "linkedinNew",
+  numbers(s, ["published", "drafts", "scheduled", "linkedinNew",
     "enquiriesAwaiting", "enquiriesTotal", "openErrors", "pendingRecommendations"], "dashboard.summary");
   assert(s.published === 1 && s.drafts === 1 && s.scheduled === 1, `articles ${show(s)}`);
   assert(s.enquiriesAwaiting === 2 && s.enquiriesTotal === 3, `enquiries ${show(s)}`);
   assert(s.linkedinNew === 1 && s.openErrors === 1 && s.pendingRecommendations === 1, show(s));
-  assert(s.views30d === 5 && s.visitors30d === 2, `traffic ${show(s)}`);
-  assert(s.series.length === 30, `series has ${s.series.length} days`);
-  gapFilled(s.series, 1, "dashboard.summary.series");
-  assert(s.series[29].d === today, `summary series ends ${s.series[29].d}, not ${today}`);
-  assert(Array.isArray(s.recentEnquiries) && Array.isArray(s.scheduledArticles), "lists missing");
+  // Polled every minute: it must not carry the traffic scan or the lists.
+  for (const gone of ["views30d", "visitors30d", "series", "recentEnquiries", "scheduledArticles"]) {
+    assert(!(gone in s), `dashboard.summary still returns ${gone}`);
+  }
   const { rows: [left] } = await rdb.query(`SELECT status FROM articles WHERE slug = 'sched-a'`);
   assert(left.status === "draft", "reading the summary published a scheduled article");
 });

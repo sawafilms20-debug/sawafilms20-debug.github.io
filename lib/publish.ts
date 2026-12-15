@@ -15,6 +15,7 @@ import {
 import { commitTree, listDir, readRepoFile, type TreeEntry } from "./github";
 import { esc } from "./siteGen";
 import { recordError } from "./errorLog";
+import { tr } from "./i18nServer";
 import { promoteScheduled } from "./rpc/routers/articles";
 
 /* Publishing.
@@ -265,7 +266,12 @@ export async function buildPublishTree(): Promise<{
       if (!known.has(slug) && !existing.includes(slug)) unimported.push(slug);
     }
   } else {
-    warnings.push("GITHUB_TOKEN غير مضبوط، فلا يمكن معرفة ما هو منشور حاليًا.");
+    warnings.push(
+      tr(
+        "GITHUB_TOKEN غير مضبوط، فلا يمكن معرفة ما هو منشور حاليًا.",
+        "GITHUB_TOKEN is not set, so there is no way to tell what is on the site now."
+      )
+    );
   }
 
   // The page-wide fallback share image, needed by the blog index below and by
@@ -351,7 +357,12 @@ export async function buildPublishTree(): Promise<{
     // would silently roll back anything published since.
     const current = await readRepoFile(page.file);
     if (current === null) {
-      warnings.push(`تعذّرت قراءة ${page.file} من المستودع، فلم تُحدَّث بيانات SEO لصفحة «${page.label}».`);
+      warnings.push(
+        tr(
+          `تعذّرت قراءة ${page.file} من المستودع، فلم تُحدَّث بيانات SEO لصفحة «${page.label}».`,
+          `Could not read ${page.file} from the repository, so the SEO data for the “${page.labelEn}” page was not updated.`
+        )
+      );
       continue;
     }
     const next = applySeoToHtml(current, {
@@ -384,12 +395,17 @@ export async function publish(dryRun = false): Promise<PublishResult> {
   if (dryRun) return { commit: null, articles, overrides, files, warnings, unimported, slugs };
 
   const token = process.env.GITHUB_TOKEN;
-  if (!token) throw new Error("GITHUB_TOKEN غير مضبوط على الخادم.");
+  if (!token) throw new Error(tr("GITHUB_TOKEN غير مضبوط على الخادم.", "GITHUB_TOKEN is not set on the server."));
   if (unimported.length) {
     throw new Error(
-      `لا يمكن النشر قبل استيراد المقالات القديمة: ${unimported
-        .map((s2) => `«${s2}»`)
-        .join("، ")}. النشر الآن سيحذفها من فهرس المدونة وخريطة الموقع.`
+      tr(
+        `لا يمكن النشر قبل استيراد المقالات القديمة: ${unimported
+          .map((s2) => `«${s2}»`)
+          .join("، ")}. النشر الآن سيحذفها من فهرس المدونة وخريطة الموقع.`,
+        `Cannot publish before the older articles are imported: ${unimported
+          .map((s2) => `“${s2}”`)
+          .join(", ")}. Publishing now would remove them from the blog index and the sitemap.`
+      )
     );
   }
   const commit = await commitTree(

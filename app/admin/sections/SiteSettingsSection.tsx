@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { ImageField } from "../MediaPicker";
 import { rpc, RpcError } from "../rpc";
 import type { SectionProps } from "../types";
+import { t, useLang } from "../i18n";
 import {
   EmptyState,
   Field,
@@ -18,7 +19,9 @@ type SettingType = "text" | "image" | "url" | "color" | "json";
 
 type Setting = {
   key: string;
+  /** The setting's name in Arabic and in English, picked with t() at render. */
   label: string;
+  labelEn: string;
   type: SettingType;
   value: string | null;
 };
@@ -32,7 +35,8 @@ const valuesOf = (items: Setting[]): Values =>
  *  the site falls back to its built-in default instead of rendering nothing. */
 const orNull = (v: string | null) => (v && v.trim() ? v.trim() : null);
 
-export default function SiteSettingsSection({ toast }: SectionProps) {
+export default function SiteSettingsSection({ toast, onCountsChanged }: SectionProps) {
+  useLang();
   const [items, setItems] = useState<Setting[]>([]);
   const [saved, setSaved] = useState<Values>({});
   const [draft, setDraft] = useState<Values>({});
@@ -56,7 +60,9 @@ export default function SiteSettingsSection({ toast }: SectionProps) {
         setDraft(valuesOf(r.items));
       } catch (e) {
         if (cancelled) return;
-        setError(e instanceof RpcError ? e.message : "تعذّر تحميل إعدادات الموقع.");
+        setError(
+          e instanceof RpcError ? e.message : t("تعذّر تحميل إعدادات الموقع.", "Could not load the site settings.")
+        );
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -94,7 +100,13 @@ export default function SiteSettingsSection({ toast }: SectionProps) {
     if (badUrls.length) {
       setErrors(
         Object.fromEntries(
-          badUrls.map((s) => [s.key, "الرابط يبدأ بـ https:// — انسخيه كاملًا من شريط المتصفح."])
+          badUrls.map((s) => [
+            s.key,
+            t(
+              "الرابط يبدأ بـ https:// — انسخيه كاملًا من شريط المتصفح.",
+              "The link starts with https:// — copy it in full from the browser's address bar."
+            ),
+          ])
         )
       );
       focusFirstError(document.querySelector<HTMLElement>(".adm-section"));
@@ -116,9 +128,10 @@ export default function SiteSettingsSection({ toast }: SectionProps) {
         landed[s.key] = value;
       }
       setJustSaved(true);
-      toast("حُفظت الإعدادات ✓");
+      toast(t("حُفظت الإعدادات ✓", "Settings saved ✓"));
+      onCountsChanged();
     } catch (e) {
-      toast(e instanceof RpcError ? e.message : "تعذّر حفظ الإعدادات.", "bad");
+      toast(e instanceof RpcError ? e.message : t("تعذّر حفظ الإعدادات.", "Could not save the settings."), "bad");
     } finally {
       setSaved((v) => ({ ...v, ...landed }));
       setDraft((v) => ({ ...v, ...landed }));
@@ -126,7 +139,7 @@ export default function SiteSettingsSection({ toast }: SectionProps) {
     }
   };
 
-  if (loading) return <Loading label="جارٍ تحميل إعدادات الموقع…" />;
+  if (loading) return <Loading label={t("جارٍ تحميل إعدادات الموقع…", "Loading site settings…")} />;
 
   if (error && !items.length) {
     return <LoadError message={error} onRetry={() => setReloadKey((k) => k + 1)} />;
@@ -136,9 +149,12 @@ export default function SiteSettingsSection({ toast }: SectionProps) {
     return (
       <>
         <EmptyState
-          title="لا توجد إعدادات لعرضها"
-          body="هنا يُضبط الشعار وبيانات التواصل وسطور التذييل التي تظهر على كل صفحة. لم تصل القائمة من الخادم — أعيدي المحاولة."
-          actionLabel="إعادة المحاولة"
+          title={t("لا توجد إعدادات لعرضها", "No settings to show")}
+          body={t(
+            "هنا يُضبط الشعار وبيانات التواصل وسطور التذييل التي تظهر على كل صفحة. لم تصل القائمة من الخادم — أعيدي المحاولة.",
+            "This is where you set the logo, contact details and footer lines that appear on every page. The list did not arrive from the server. Try again."
+          )}
+          actionLabel={t("إعادة المحاولة", "Try again")}
           onAction={() => setReloadKey((k) => k + 1)}
         />
       </>
@@ -151,8 +167,8 @@ export default function SiteSettingsSection({ toast }: SectionProps) {
 
       <div className="adm-panel">
         <div className="adm-panel-head">
-          <h2>إعدادات الموقع</h2>
-          <p className="adm-panel-title">تظهر على كل صفحة</p>
+          <h2>{t("إعدادات الموقع", "Site settings")}</h2>
+          <p className="adm-panel-title">{t("تظهر على كل صفحة", "Shown on every page")}</p>
         </div>
 
         <div className="adm-grid-2">
@@ -161,7 +177,7 @@ export default function SiteSettingsSection({ toast }: SectionProps) {
               return (
                 <ImageField
                   key={s.key}
-                  label={s.label}
+                  label={t(s.label, s.labelEn)}
                   value={draft[s.key] ?? null}
                   onChange={(url) => set(s.key, url)}
                   onError={(m) => toast(m, "bad")}
@@ -172,8 +188,8 @@ export default function SiteSettingsSection({ toast }: SectionProps) {
               return (
                 <Field
                   key={s.key}
-                  label={s.label}
-                  hint="الرابط كاملًا، يبدأ بـ https://"
+                  label={t(s.label, s.labelEn)}
+                  hint={t("الرابط كاملًا، يبدأ بـ https://", "The full link, starting with https://")}
                   error={errors[s.key]}
                 >
                   <input
@@ -189,7 +205,7 @@ export default function SiteSettingsSection({ toast }: SectionProps) {
               );
             }
             return (
-              <Field key={s.key} label={s.label}>
+              <Field key={s.key} label={t(s.label, s.labelEn)}>
                 <input
                   dir="auto"
                   value={draft[s.key] ?? ""}

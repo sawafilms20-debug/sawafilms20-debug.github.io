@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { rpc, RpcError, uploadFile } from "./rpc";
 import { Dialog, EmptyState, LoadError, Loading, formatBytes } from "./ui";
 import { IconPlus, IconTrash } from "./icons";
+import { t, useLang } from "./i18n";
 
 /* Choosing an image, anywhere in the dashboard.
 
@@ -43,7 +44,7 @@ export function useMediaLibrary() {
       setTotal(r.total);
       setTotalBytes(r.totalBytes);
     } catch (e) {
-      setError(e instanceof RpcError ? e.message : "تعذّر تحميل المكتبة.");
+      setError(e instanceof RpcError ? e.message : t("تعذّر تحميل المكتبة.", "Could not load the library."));
     } finally {
       setLoading(false);
     }
@@ -67,12 +68,13 @@ export function MediaThumb({ asset }: { asset: MediaAsset }) {
 export function UploadZone({
   onUploaded,
   onError,
-  label = "اسحبي صورة إلى هنا، أو اختاري ملفًا",
+  label = t("اسحبي صورة إلى هنا، أو اختاري ملفًا", "Drag an image here, or choose a file"),
 }: {
   onUploaded: (asset: MediaAsset) => void;
   onError: (message: string) => void;
   label?: string;
 }) {
+  useLang();
   const inputRef = useRef<HTMLInputElement>(null);
   const [over, setOver] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -86,7 +88,7 @@ export function UploadZone({
         onUploaded({ ...asset, altAr: null });
       }
     } catch (e) {
-      onError(e instanceof RpcError ? e.message : "تعذّر رفع الملف.");
+      onError(e instanceof RpcError ? e.message : t("تعذّر رفع الملف.", "Could not upload the file."));
     } finally {
       setBusy(false);
       if (inputRef.current) inputRef.current.value = "";
@@ -107,14 +109,14 @@ export function UploadZone({
         send(e.dataTransfer.files);
       }}
     >
-      <p style={{ margin: "0 0 10px" }}>{busy ? "جارٍ الرفع…" : label}</p>
+      <p style={{ margin: "0 0 10px" }}>{busy ? t("جارٍ الرفع…", "Uploading…") : label}</p>
       <button
         type="button"
         className="btn btn-ghost"
         disabled={busy}
         onClick={() => inputRef.current?.click()}
       >
-        <IconPlus /> اختيار ملف
+        <IconPlus /> {t("اختيار ملف", "Choose a file")}
       </button>
       <input
         ref={inputRef}
@@ -125,7 +127,10 @@ export function UploadZone({
         onChange={(e) => send(e.target.files)}
       />
       <p className="adm-muted" style={{ margin: "10px 0 0", fontSize: 12.5 }}>
-        صور JPG أو PNG أو WebP أو AVIF أو GIF، وملفات PDF — حتى ٨ ميغابايت.
+        {t(
+          "صور JPG أو PNG أو WebP أو AVIF أو GIF، وملفات PDF — حتى 8 ميغابايت.",
+          "JPG, PNG, WebP, AVIF or GIF images, and PDF files — up to 8 MB."
+        )}
       </p>
     </div>
   );
@@ -136,7 +141,7 @@ export function MediaPicker({
   onClose,
   onPick,
   onError,
-  title = "اختيار صورة",
+  title = t("اختيار صورة", "Choose an image"),
 }: {
   open: boolean;
   onClose: () => void;
@@ -144,6 +149,7 @@ export function MediaPicker({
   onError: (message: string) => void;
   title?: string;
 }) {
+  useLang();
   const { items, loading, error, reload } = useMediaLibrary();
   const [local, setLocal] = useState<MediaAsset[]>([]);
 
@@ -198,8 +204,11 @@ export function MediaPicker({
         </div>
       ) : (
         <EmptyState
-          title="المكتبة فارغة"
-          body="ارفعي أول صورة من الأعلى، وستظهر هنا جاهزة لإعادة الاستخدام في أي مكان على الموقع."
+          title={t("المكتبة فارغة", "The library is empty")}
+          body={t(
+            "ارفعي أول صورة من الأعلى، وستظهر هنا جاهزة لإعادة الاستخدام في أي مكان على الموقع.",
+            "Upload your first image above. It will show here, ready to use again anywhere on the site."
+          )}
         />
       )}
     </Dialog>
@@ -220,6 +229,7 @@ export function ImageField({
   onError: (message: string) => void;
   hint?: string;
 }) {
+  useLang();
   const [picking, setPicking] = useState(false);
   return (
     <div className="adm-field">
@@ -250,15 +260,15 @@ export function ImageField({
               fontSize: 12,
             }}
           >
-            لا صورة
+            {t("لا صورة", "No image")}
           </span>
         )}
         <button type="button" className="btn btn-ghost" onClick={() => setPicking(true)}>
-          {value ? "تغيير" : "اختيار صورة"}
+          {value ? t("تغيير", "Change") : t("اختيار صورة", "Choose an image")}
         </button>
         {value && (
           <button type="button" className="adm-link adm-danger" onClick={() => onChange(null)}>
-            <IconTrash /> إزالة
+            <IconTrash /> {t("إزالة", "Remove")}
           </button>
         )}
       </div>

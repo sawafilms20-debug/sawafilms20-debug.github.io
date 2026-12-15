@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { escapeHtml, htmlToMarkdown, markdownToHtml, unsupportedMarkdown } from "./markdown";
+import { t, useLang } from "./i18n";
 
 /* The article body, written the way it will read.
 
@@ -54,6 +55,7 @@ export function ArticleEditor({
   onChange: (markdown: string) => void;
   ariaLabel: string;
 }) {
+  useLang();
   /* Read once, from the article as it arrived. Re-deciding on every keystroke
      would yank the writer into text mode mid-sentence the moment her own
      typing happened to look like a construct — the caller remounts this
@@ -144,12 +146,15 @@ export function ArticleEditor({
         <div className="adm-ed-bar">
           <span className="adm-ed-note">
             {blocked
-              ? `هذا المقال يحتوي على ${blocked}، والمحرّر المرئي لا يعرضه — التحرير هنا بالنص الخام حتى لا يُحذف.`
-              : "التحرير بالنص الخام (Markdown)."}
+              ? t(
+                  `هذا المقال يحتوي على ${blocked.ar}، والمحرّر المرئي لا يعرضه — التحرير هنا بالنص الخام حتى لا يُحذف.`,
+                  `This article contains ${blocked.en}, which the visual editor cannot show — so it is edited here as raw text, where nothing gets deleted.`
+                )
+              : t("التحرير بالنص الخام (Markdown).", "Editing the raw text (Markdown).")}
           </span>
           {!blocked && (
             <button type="button" className="adm-ed-btn" onClick={() => setMode("rich")}>
-              العودة إلى المحرّر
+              {t("العودة إلى المحرّر", "Back to the editor")}
             </button>
           )}
         </div>
@@ -158,7 +163,7 @@ export function ArticleEditor({
           rows={20}
           value={value}
           aria-label={ariaLabel}
-          placeholder="## عنوان فرعي&#10;&#10;اكتبي هنا…"
+          placeholder={t("## عنوان فرعي\n\nاكتبي هنا…", "## Subheading\n\nWrite here…")}
           onChange={(e) => {
             lastEmitted.current = e.target.value;
             onChange(e.target.value);
@@ -170,55 +175,59 @@ export function ArticleEditor({
 
   return (
     <div className="adm-ed">
-      <div className="adm-ed-bar" role="toolbar" aria-label="تنسيق النص">
-        <Tool on={active === "p"} onClick={() => setBlock("p")} title="فقرة عادية">
-          نص
+      <div className="adm-ed-bar" role="toolbar" aria-label={t("تنسيق النص", "Text formatting")}>
+        <Tool on={active === "p"} onClick={() => setBlock("p")} title={t("فقرة عادية", "Normal paragraph")}>
+          {t("نص", "Text")}
         </Tool>
-        <Tool on={active === "h2"} onClick={() => setBlock("h2")} title="عنوان فرعي">
-          عنوان
+        <Tool on={active === "h2"} onClick={() => setBlock("h2")} title={t("عنوان فرعي", "Subheading")}>
+          {t("عنوان", "Heading")}
         </Tool>
-        <Tool on={active === "h3"} onClick={() => setBlock("h3")} title="عنوان أصغر تحت العنوان الفرعي">
-          عنوان أصغر
+        <Tool
+          on={active === "h3"}
+          onClick={() => setBlock("h3")}
+          title={t("عنوان أصغر تحت العنوان الفرعي", "A smaller heading under the subheading")}
+        >
+          {t("عنوان أصغر", "Small heading")}
         </Tool>
         <i className="adm-ed-sep" aria-hidden="true" />
-        <Tool onClick={() => exec("bold")} title="عريض">
-          <b>عريض</b>
+        <Tool onClick={() => exec("bold")} title={t("عريض", "Bold")}>
+          <b>{t("عريض", "Bold")}</b>
         </Tool>
-        <Tool onClick={() => exec("italic")} title="مائل">
-          <i>مائل</i>
+        <Tool onClick={() => exec("italic")} title={t("مائل", "Italic")}>
+          <i>{t("مائل", "Italic")}</i>
         </Tool>
         <i className="adm-ed-sep" aria-hidden="true" />
         <Tool
           on={active === "ul"}
           onClick={() => exec("insertUnorderedList")}
-          title="قائمة بنقاط"
+          title={t("قائمة بنقاط", "Bulleted list")}
         >
-          نقاط
+          {t("نقاط", "Bullets")}
         </Tool>
         <Tool
           on={active === "ol"}
           onClick={() => exec("insertOrderedList")}
-          title="قائمة مرقّمة"
+          title={t("قائمة مرقّمة", "Numbered list")}
         >
-          ترقيم
+          {t("ترقيم", "Numbers")}
         </Tool>
         <Tool
           on={active === "quote"}
           onClick={() => exec("formatBlock", "<blockquote>")}
-          title="اقتباس"
+          title={t("اقتباس", "Quote")}
         >
-          اقتباس
+          {t("اقتباس", "Quote")}
         </Tool>
-        <Tool onClick={openLink} title="حوّلي الكلمات المحددة إلى رابط">
-          رابط
+        <Tool onClick={openLink} title={t("حوّلي الكلمات المحددة إلى رابط", "Turn the selected words into a link")}>
+          {t("رابط", "Link")}
         </Tool>
         <button
           type="button"
           className="adm-ed-plain"
           onClick={() => setMode("markdown")}
-          title="تحرير النص الخام"
+          title={t("تحرير النص الخام", "Edit the raw text")}
         >
-          نص خام
+          {t("نص خام", "Raw text")}
         </button>
       </div>
 
@@ -229,7 +238,7 @@ export function ArticleEditor({
             autoFocus
             value={linkUrl}
             placeholder="https://…"
-            aria-label="عنوان الرابط"
+            aria-label={t("عنوان الرابط", "Link address")}
             onChange={(e) => setLinkUrl(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter") {
@@ -243,10 +252,10 @@ export function ArticleEditor({
             }}
           />
           <button type="button" className="adm-ed-btn" onClick={applyLink}>
-            إضافة
+            {t("إضافة", "Add")}
           </button>
           <button type="button" className="adm-ed-plain" onClick={() => setLinkOpen(false)}>
-            إلغاء
+            {t("إلغاء", "Cancel")}
           </button>
         </div>
       )}

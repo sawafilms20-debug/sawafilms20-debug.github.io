@@ -19,6 +19,7 @@ import {
   useUnsavedChanges,
 } from "../ui";
 import { ImageField } from "../MediaPicker";
+import { t, useLang } from "../i18n";
 
 type Service = {
   id: number;
@@ -50,11 +51,12 @@ type Draft = {
 
 /* The card's slug is not decoration: it is the route the card links to, and
    the site only has these three service pages. Typing it by hand could only
-   ever produce one of these three or a broken link, so it is a choice. */
-const ROUTES: { slug: string; labelAr: string }[] = [
-  { slug: "linkedin", labelAr: "بناء علامتك الشخصية على LinkedIn" },
-  { slug: "articles", labelAr: "خدمة كتابة المقالات" },
-  { slug: "scripts", labelAr: "خدمة كتابة سيناريو الفيديو" },
+   ever produce one of these three or a broken link, so it is a choice.
+   Each label carries its English twin; t() picks one when the list is drawn. */
+const ROUTES: { slug: string; labelAr: string; labelEn: string }[] = [
+  { slug: "linkedin", labelAr: "بناء علامتك الشخصية على LinkedIn", labelEn: "Building your personal brand on LinkedIn" },
+  { slug: "articles", labelAr: "خدمة كتابة المقالات", labelEn: "Article writing service" },
+  { slug: "scripts", labelAr: "خدمة كتابة سيناريو الفيديو", labelEn: "Video script writing service" },
 ];
 
 const blankDraft = (): Draft => ({
@@ -88,6 +90,7 @@ export default function ServicesSection({
   onCountsChanged,
   intent,
 }: SectionProps) {
+  useLang(); // redraw in the other language when it is switched
   const [items, setItems] = useState<Service[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -119,7 +122,7 @@ export default function ServicesSection({
       })
       .catch((e) => {
         if (!cancelled) {
-          setError(e instanceof RpcError ? e.message : "تعذّر تحميل الخدمات.");
+          setError(e instanceof RpcError ? e.message : t("تعذّر تحميل الخدمات.", "Could not load services."));
         }
       })
       .finally(() => {
@@ -171,11 +174,11 @@ export default function ServicesSection({
     setItems(ids.map((id) => byId.get(id)).filter((s): s is Service => !!s));
     try {
       await rpc.services.reorder<{ ok: boolean }>({ ids });
-      toast("تم حفظ ترتيب الخدمات ✓");
+      toast(t("تم حفظ ترتيب الخدمات ✓", "Service order saved ✓"));
       onCountsChanged();
     } catch (e) {
       setItems(before);
-      toast(e instanceof RpcError ? e.message : "تعذّر حفظ الترتيب.", "bad");
+      toast(e instanceof RpcError ? e.message : t("تعذّر حفظ الترتيب.", "Could not save the order."), "bad");
     }
   };
 
@@ -185,26 +188,39 @@ export default function ServicesSection({
       // The router factory names this input "isVisible" for every collection,
       // including this one, where the column is actually "isActive".
       await rpc.services.setVisible<Service>({ id: s.id, isVisible: on });
-      toast(on ? "الخدمة تظهر على الموقع ✓" : "أُخفيت الخدمة عن الموقع ✓");
+      toast(
+        on
+          ? t("الخدمة تظهر على الموقع ✓", "The service now shows on the site ✓")
+          : t("أُخفيت الخدمة عن الموقع ✓", "The service is now hidden from the site ✓")
+      );
       onCountsChanged();
     } catch (e) {
       setItems((list) => list.map((x) => (x.id === s.id ? { ...x, isActive: !on } : x)));
-      toast(e instanceof RpcError ? e.message : "تعذّر تغيير حالة الخدمة.", "bad");
+      toast(
+        e instanceof RpcError ? e.message : t("تعذّر تغيير حالة الخدمة.", "Could not change the service's status."),
+        "bad"
+      );
     }
   };
 
   const remove = async (s: Service) => {
-    const ok = await confirm(`سيُحذف «${s.titleAr}» نهائيًا. هل تريدين المتابعة؟`, {
-      confirmLabel: "احذفي الخدمة",
-    });
+    const ok = await confirm(
+      t(
+        `سيُحذف «${s.titleAr}» نهائيًا. هل تريدين المتابعة؟`,
+        `“${s.titleAr}” will be deleted permanently. Do you want to continue?`
+      ),
+      {
+        confirmLabel: t("احذفي الخدمة", "Delete service"),
+      }
+    );
     if (!ok) return;
     try {
       await rpc.services.delete<{ ok: boolean }>({ id: s.id });
       setItems((list) => list.filter((x) => x.id !== s.id));
-      toast("تم حذف الخدمة ✓");
+      toast(t("تم حذف الخدمة ✓", "Service deleted ✓"));
       onCountsChanged();
     } catch (e) {
-      toast(e instanceof RpcError ? e.message : "تعذّر حذف الخدمة.", "bad");
+      toast(e instanceof RpcError ? e.message : t("تعذّر حذف الخدمة.", "Could not delete the service."), "bad");
     }
   };
 
@@ -213,15 +229,23 @@ export default function ServicesSection({
     const titleAr = draft.titleAr.trim();
     const slug = draft.slug.trim().toLowerCase();
     const found: { titleAr?: string; slug?: string } = {};
-    if (!titleAr) found.titleAr = "اكتبي عنوان الخدمة بالعربية.";
-    if (!slug) found.slug = "اختاري الصفحة التي تفتحها البطاقة.";
+    if (!titleAr) found.titleAr = t("اكتبي عنوان الخدمة بالعربية.", "Write the service title in Arabic.");
+    if (!slug) found.slug = t("اختاري الصفحة التي تفتحها البطاقة.", "Choose the page the card opens.");
     else if (!/^[a-z0-9-]+$/.test(slug)) {
-      found.slug = "المعرّف يُكتب بحروف لاتينية صغيرة وأرقام وشرطات فقط.";
+      found.slug = t(
+        "المعرّف يُكتب بحروف لاتينية صغيرة وأرقام وشرطات فقط.",
+        "The slug can only use lowercase Latin letters, numbers and hyphens."
+      );
     } else {
-      /* The column is UNIQUE. Caught here, the operator reads why in Arabic;
-         left to Postgres, she reads its English constraint text instead. */
+      /* The column is UNIQUE. Caught here, the operator reads why in her own
+         language; left to Postgres, she reads its English constraint text instead. */
       const clash = items.find((x) => x.slug === slug && x.id !== draft.id);
-      if (clash) found.slug = `هذه الصفحة مرتبطة ببطاقة «${clash.titleAr}». اختاري صفحة أخرى.`;
+      if (clash) {
+        found.slug = t(
+          `هذه الصفحة مرتبطة ببطاقة «${clash.titleAr}». اختاري صفحة أخرى.`,
+          `This page is already linked to the “${clash.titleAr}” card. Choose another page.`
+        );
+      }
     }
     if (found.titleAr || found.slug) {
       setErrors(found);
@@ -244,16 +268,16 @@ export default function ServicesSection({
     try {
       if (draft.id === null) {
         await rpc.services.create<Service>(payload);
-        toast("تمت إضافة الخدمة ✓");
+        toast(t("تمت إضافة الخدمة ✓", "Service added ✓"));
       } else {
         await rpc.services.update<Service>({ id: draft.id, ...payload });
-        toast("حُفظت الخدمة ✓");
+        toast(t("حُفظت الخدمة ✓", "Service saved ✓"));
       }
       openEditor(null);
-      setTick((t) => t + 1);
+      setTick((n) => n + 1);
       onCountsChanged();
     } catch (e) {
-      toast(e instanceof RpcError ? e.message : "تعذّر حفظ الخدمة.", "bad");
+      toast(e instanceof RpcError ? e.message : t("تعذّر حفظ الخدمة.", "Could not save the service."), "bad");
     } finally {
       setSaving(false);
     }
@@ -263,19 +287,23 @@ export default function ServicesSection({
     <>
       <div className="adm-panel">
         <div className="adm-panel-head">
-          <h2>بطاقات الخدمات</h2>
-          <span className="adm-panel-title">الترتيب هنا هو ترتيب الظهور</span>
+          <h2>{t("بطاقات الخدمات", "Service cards")}</h2>
+          <span className="adm-panel-title">
+            {t("الترتيب هنا هو ترتيب الظهور", "The order here is the order they appear in")}
+          </span>
         </div>
 
         <p className="adm-note">
-          كل بطاقة تفتح صفحة خدمة على الموقع، ويحدّد المعرّف أيّ صفحة تفتحها. اسحبي البطاقات
-          لتغيير ترتيبها على الصفحة الرئيسية — يُحفظ الترتيب فور تغييره.
+          {t(
+            "كل بطاقة تفتح صفحة خدمة على الموقع، ويحدّد المعرّف أيّ صفحة تفتحها. اسحبي البطاقات لتغيير ترتيبها على الصفحة الرئيسية — يُحفظ الترتيب فور تغييره.",
+            "Each card opens a service page on the site, and its slug decides which page. Drag the cards to change their order on the home page — the order is saved as soon as you change it."
+          )}
         </p>
 
         {loading ? (
-          <Loading label="جارٍ تحميل الخدمات…" />
+          <Loading label={t("جارٍ تحميل الخدمات…", "Loading services…")} />
         ) : error ? (
-          <LoadError message={error} onRetry={() => setTick((t) => t + 1)} />
+          <LoadError message={error} onRetry={() => setTick((n) => n + 1)} />
         ) : items.length ? (
           <DragList
             items={items}
@@ -286,43 +314,46 @@ export default function ServicesSection({
                   <button
                     type="button"
                     className="adm-item-open adm-item-title"
+                    dir="auto"
                     onClick={() => openEditor(draftOf(s))}
                   >
                     {s.titleAr}
                   </button>
-                  <p className="adm-item-sub">{s.summaryAr || "بلا ملخّص بعد"}</p>
+                  <p className="adm-item-sub" dir="auto">
+                    {s.summaryAr || t("بلا ملخّص بعد", "No summary yet")}
+                  </p>
                   <span className="adm-item-meta">
                     <span className="adm-chip" dir="ltr">
                       /{s.slug}
                     </span>
                     {!ROUTES.some((r) => r.slug === s.slug) && (
-                      <span className="adm-chip new">لا صفحة بهذا المعرّف</span>
+                      <span className="adm-chip new">{t("لا صفحة بهذا المعرّف", "No page with this slug")}</span>
                     )}
-                    {s.priceNote && <span>{s.priceNote}</span>}
-                    {!s.isActive && <span>مخفيّة</span>}
+                    {s.priceNote && <span dir="auto">{s.priceNote}</span>}
+                    {!s.isActive && <span>{t("مخفيّة", "Hidden")}</span>}
                   </span>
                 </div>
                 <div className="adm-item-actions">
                   <Toggle
                     checked={s.isActive}
                     onChange={(v) => setActive(s, v)}
-                    label={`إظهار ${s.titleAr} على الموقع`}
+                    label={t(`إظهار ${s.titleAr} على الموقع`, `Show ${s.titleAr} on the site`)}
                   />
                   <button
                     type="button"
                     className="adm-link"
                     onClick={() => openEditor(draftOf(s))}
-                    aria-label={`تحرير ${s.titleAr}`}
+                    aria-label={t(`تحرير ${s.titleAr}`, `Edit ${s.titleAr}`)}
                   >
-                    تحرير
+                    {t("تحرير", "Edit")}
                   </button>
                   <button
                     type="button"
                     className="adm-link adm-danger"
                     onClick={() => remove(s)}
-                    aria-label={`حذف ${s.titleAr}`}
+                    aria-label={t(`حذف ${s.titleAr}`, `Delete ${s.titleAr}`)}
                   >
-                    حذف
+                    {t("حذف", "Delete")}
                   </button>
                 </div>
               </div>
@@ -330,9 +361,12 @@ export default function ServicesSection({
           />
         ) : (
           <EmptyState
-            title="لا توجد خدمات بعد"
-            body="الخدمات هي البطاقات الثلاث على الصفحة الرئيسية: خدمات LinkedIn، كتابة المقالات، وسيناريو الفيديو. أضيفي أول بطاقة واختاري لها المعرّف الذي يوافق صفحتها."
-            actionLabel="أضيفي خدمة"
+            title={t("لا توجد خدمات بعد", "No services yet")}
+            body={t(
+              "الخدمات هي البطاقات الثلاث على الصفحة الرئيسية: خدمات LinkedIn، كتابة المقالات، وسيناريو الفيديو. أضيفي أول بطاقة واختاري لها المعرّف الذي يوافق صفحتها.",
+              "Services are the three cards on the home page: LinkedIn services, article writing and video scripts. Add the first card and choose the slug that matches its page."
+            )}
+            actionLabel={t("أضيفي خدمة", "Add a service")}
             onAction={() => openEditor(blankDraft())}
           />
         )}
@@ -342,27 +376,30 @@ export default function ServicesSection({
         <Dialog
           open
           onClose={() => void closeEditor()}
-          title={draft.id === null ? "خدمة جديدة" : "تحرير الخدمة"}
-          subtitle="العنوان والملخّص يظهران على البطاقة، ونصّ الصفحة يظهر داخل صفحة الخدمة."
+          title={draft.id === null ? t("خدمة جديدة", "New service") : t("تحرير الخدمة", "Edit service")}
+          subtitle={t(
+            "العنوان والملخّص يظهران على البطاقة، ونصّ الصفحة يظهر داخل صفحة الخدمة.",
+            "The title and summary show on the card; the page text shows inside the service page."
+          )}
           width={780}
           footer={
             <>
               <button className="btn btn-gold" onClick={save} disabled={saving}>
-                {saving ? "جارٍ الحفظ…" : "حفظ"}
+                {saving ? t("جارٍ الحفظ…", "Saving…") : t("حفظ", "Save")}
               </button>
               <button className="adm-link" onClick={() => void closeEditor()} disabled={saving}>
-                إلغاء
+                {t("إلغاء", "Cancel")}
               </button>
               {dirty && (
                 <span className="adm-saved" style={{ marginInlineStart: "auto" }}>
-                  تعديلات لم تُحفظ بعد
+                  {t("تعديلات لم تُحفظ بعد", "Unsaved changes")}
                 </span>
               )}
             </>
           }
         >
           <BilingualField
-            label="عنوان الخدمة"
+            label={t("عنوان الخدمة", "Service title")}
             required
             error={errors.titleAr}
             valueAr={draft.titleAr}
@@ -372,10 +409,13 @@ export default function ServicesSection({
           />
 
           <BilingualField
-            label="الملخّص"
+            label={t("الملخّص", "Summary")}
             multiline
             rows={3}
-            hint="سطران على الأكثر — هذا ما يُقرأ على البطاقة نفسها."
+            hint={t(
+              "سطران على الأكثر — هذا ما يُقرأ على البطاقة نفسها.",
+              "Two lines at most — this is what is read on the card itself."
+            )}
             valueAr={draft.summaryAr}
             valueEn={draft.summaryEn}
             onAr={(v) => patch({ summaryAr: v })}
@@ -386,30 +426,39 @@ export default function ServicesSection({
               writing to a column the published site never reads. The words on
               /linkedin, /articles and /scripts come from «نصوص الصفحات». */}
           <p className="adm-note">
-            هذه البطاقة هي ما يظهر على الصفحة الرئيسية. نصّ صفحة الخدمة نفسها
-            يُحرَّر من «نصوص الصفحات».
+            {t(
+              "هذه البطاقة هي ما يظهر على الصفحة الرئيسية. نصّ صفحة الخدمة نفسها يُحرَّر من «نصوص الصفحات».",
+              "This card is what shows on the home page. The text of the service page itself is edited in “Page text”."
+            )}
           </p>
 
           <ImageField
-            label="صورة البطاقة"
+            label={t("صورة البطاقة", "Card image")}
             value={draft.coverImage}
             onChange={(url) => patch({ coverImage: url })}
             onError={(m) => toast(m, "bad")}
-            hint="صورة عريضة تظهر أعلى البطاقة. اتركيها فارغة لتبقى البطاقة بأيقونتها الحالية."
+            hint={t(
+              "صورة عريضة تظهر أعلى البطاقة. اتركيها فارغة لتبقى البطاقة بأيقونتها الحالية.",
+              "A wide image shown at the top of the card. Leave it empty to keep the card's current icon."
+            )}
           />
 
           <div className="adm-grid-2">
             <Field
-              label="الصفحة التي تفتحها البطاقة"
+              label={t("الصفحة التي تفتحها البطاقة", "Page the card opens")}
               required
               error={errors.slug}
-              hint={draft.slug ? `${SITE_URL}/${draft.slug}/` : "اختاري إحدى صفحات الخدمات الثلاث."}
+              hint={
+                draft.slug
+                  ? `${SITE_URL}/${draft.slug}/`
+                  : t("اختاري إحدى صفحات الخدمات الثلاث.", "Choose one of the three service pages.")
+              }
             >
               <select value={draft.slug} onChange={(e) => patch({ slug: e.target.value })}>
-                <option value="">— اختاري صفحة —</option>
+                <option value="">{t("— اختاري صفحة —", "— Choose a page —")}</option>
                 {ROUTES.map((r) => (
                   <option key={r.slug} value={r.slug}>
-                    {r.labelAr}
+                    {t(r.labelAr, r.labelEn)}
                   </option>
                 ))}
                 {/* A row already pointing somewhere else keeps showing it,
@@ -421,8 +470,11 @@ export default function ServicesSection({
             </Field>
 
             <Field
-              label="ملاحظة السعر"
-              hint="سطر قصير يظهر أسفل البطاقة، مثل «تبدأ من ٥٠٠ ر.س». اتركيه فارغًا لإخفائه."
+              label={t("ملاحظة السعر", "Price note")}
+              hint={t(
+                "سطر قصير يظهر أسفل البطاقة، مثل «تبدأ من 500 ر.س». اتركيه فارغًا لإخفائه.",
+                "A short line shown under the card, such as “From 500 SAR”. Leave it empty to hide it."
+              )}
             >
               <input
                 dir="rtl"
@@ -433,15 +485,17 @@ export default function ServicesSection({
           </div>
 
           <div className="adm-field">
-            <span className="adm-field-label">الظهور على الموقع</span>
+            <span className="adm-field-label">{t("الظهور على الموقع", "Visibility on the site")}</span>
             <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
               <Toggle
                 checked={draft.isActive}
                 onChange={(v) => patch({ isActive: v })}
-                label="إظهار الخدمة على الموقع"
+                label={t("إظهار الخدمة على الموقع", "Show the service on the site")}
               />
               <span className="adm-muted">
-                {draft.isActive ? "ظاهرة على الصفحة الرئيسية" : "مخفيّة عن الزوّار"}
+                {draft.isActive
+                  ? t("ظاهرة على الصفحة الرئيسية", "Shown on the home page")
+                  : t("مخفيّة عن الزوّار", "Hidden from visitors")}
               </span>
             </div>
           </div>

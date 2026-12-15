@@ -5,6 +5,7 @@ import { SITE_URL } from "../config";
 import { ImageField } from "../MediaPicker";
 import { rpc, RpcError } from "../rpc";
 import type { SectionProps } from "../types";
+import { t, useLang } from "../i18n";
 import {
   BilingualField,
   EmptyState,
@@ -29,7 +30,8 @@ type SeoRow = {
   updatedAt: string;
 };
 
-type SeoPage = { pageKey: string; label: string; route: string; row: SeoRow | null };
+/** `label` is the page's Arabic name, `labelEn` its English one. */
+type SeoPage = { pageKey: string; label: string; labelEn: string; route: string; row: SeoRow | null };
 
 type Draft = {
   metaTitleAr: string;
@@ -76,7 +78,8 @@ const charCount = (s: string) => Array.from(s.trim()).length;
 
 const orNull = (s: string) => (s.trim() ? s.trim() : null);
 
-export default function SeoSection({ toast, confirm }: SectionProps) {
+export default function SeoSection({ toast, confirm, onCountsChanged }: SectionProps) {
+  useLang();
   const [pages, setPages] = useState<SeoPage[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -103,7 +106,11 @@ export default function SeoSection({ toast, confirm }: SectionProps) {
         setBaseline(d);
       } catch (e) {
         if (cancelled) return;
-        setError(e instanceof RpcError ? e.message : "تعذّر تحميل بيانات محركات البحث.");
+        setError(
+          e instanceof RpcError
+            ? e.message
+            : t("تعذّر تحميل بيانات محركات البحث.", "Could not load the search engine settings.")
+        );
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -130,7 +137,10 @@ export default function SeoSection({ toast, confirm }: SectionProps) {
       dirty &&
       !(await confirmDiscard(
         confirm,
-        "على هذه الصفحة تعديلات لم تُحفظ بعد. هل تنتقلين وتتركينها؟"
+        t(
+          "على هذه الصفحة تعديلات لم تُحفظ بعد. هل تنتقلين وتتركينها؟",
+          "This page has unsaved changes. Leave it and discard them?"
+        )
       ))
     ) {
       return;
@@ -160,15 +170,19 @@ export default function SeoSection({ toast, confirm }: SectionProps) {
       setDraft(d);
       setBaseline(d);
       setJustSaved(true);
-      toast("حُفظت بيانات الصفحة ✓");
+      toast(t("حُفظت بيانات الصفحة ✓", "Page settings saved ✓"));
+      onCountsChanged();
     } catch (e) {
-      toast(e instanceof RpcError ? e.message : "تعذّر حفظ بيانات الصفحة.", "bad");
+      toast(
+        e instanceof RpcError ? e.message : t("تعذّر حفظ بيانات الصفحة.", "Could not save the page settings."),
+        "bad"
+      );
     } finally {
       setSaving(false);
     }
   };
 
-  if (loading) return <Loading label="جارٍ تحميل صفحات الموقع…" />;
+  if (loading) return <Loading label={t("جارٍ تحميل صفحات الموقع…", "Loading the site's pages…")} />;
 
   if (error && !pages.length) {
     return <LoadError message={error} onRetry={() => setReloadKey((k) => k + 1)} />;
@@ -178,9 +192,12 @@ export default function SeoSection({ toast, confirm }: SectionProps) {
     return (
       <>
         <EmptyState
-          title="لا توجد صفحات لضبطها"
-          body="هنا تُضبط عناوين وأوصاف صفحات الموقع كما تظهر في نتائج جوجل. لم تصل قائمة الصفحات من الخادم — أعيدي المحاولة."
-          actionLabel="إعادة المحاولة"
+          title={t("لا توجد صفحات لضبطها", "No pages to set up")}
+          body={t(
+            "هنا تُضبط عناوين وأوصاف صفحات الموقع كما تظهر في نتائج جوجل. لم تصل قائمة الصفحات من الخادم — أعيدي المحاولة.",
+            "This is where you set the titles and descriptions of the site's pages as they appear in Google results. The list of pages did not arrive from the server. Try again."
+          )}
+          actionLabel={t("إعادة المحاولة", "Try again")}
           onAction={() => setReloadKey((k) => k + 1)}
         />
       </>
@@ -212,14 +229,16 @@ export default function SeoSection({ toast, confirm }: SectionProps) {
       {error && <p className="adm-err" role="alert">{error}</p>}
 
       <p className="adm-note">
-        ما تحفظينه هنا يُخزَّن فقط. تُكتَب هذه القيم داخل صفحات الموقع عند الضغط على «نشر على
-        الموقع» في أعلى اللوحة.
+        {t(
+          "ما تحفظينه هنا يُخزَّن فقط. تُكتَب هذه القيم داخل صفحات الموقع عند الضغط على «نشر على الموقع» في أعلى اللوحة.",
+          "What you save here is only stored. These values are written into the site's pages when you press “Publish to site” at the top of the dashboard."
+        )}
       </p>
 
       <div className="adm-split">
         <aside className="adm-panel">
           <div className="adm-panel-head">
-            <h2 className="adm-panel-title">الصفحات</h2>
+            <h2 className="adm-panel-title">{t("الصفحات", "Pages")}</h2>
           </div>
           <div className="adm-list">
             {pages.map((p) => (
@@ -232,15 +251,15 @@ export default function SeoSection({ toast, confirm }: SectionProps) {
                 style={{ width: "100%", font: "inherit", cursor: "pointer", textAlign: "start" }}
               >
                 <span className="adm-item-main">
-                  <span className="adm-item-title">{p.label}</span>
+                  <span className="adm-item-title">{t(p.label, p.labelEn)}</span>
                   <span className="adm-item-sub" dir="ltr">
                     {p.route}
                   </span>
                 </span>
                 {p.row?.noIndex ? (
-                  <span className="adm-chip archived">مخفية</span>
+                  <span className="adm-chip archived">{t("مخفية", "Hidden")}</span>
                 ) : !p.row ? (
-                  <span className="adm-chip draft">لم تُضبط</span>
+                  <span className="adm-chip draft">{t("لم تُضبط", "Not set")}</span>
                 ) : null}
               </button>
             ))}
@@ -250,7 +269,7 @@ export default function SeoSection({ toast, confirm }: SectionProps) {
         <div>
           <div className="adm-panel">
             <div className="adm-panel-head">
-              <h2>{page?.label}</h2>
+              <h2>{page ? t(page.label, page.labelEn) : null}</h2>
               <span className="adm-panel-title" dir="ltr">
                 {page?.route}
               </span>
@@ -260,23 +279,36 @@ export default function SeoSection({ toast, confirm }: SectionProps) {
                 English box, so it has to be rebuilt when the page changes */}
             <BilingualField
               key={`title-${selected ?? ""}`}
-              label="عنوان الصفحة في نتائج البحث"
-              hint="السطر الذي يُنقَر عليه في جوجل. اجعليه واضحًا ومختلفًا عن باقي الصفحات."
+              label={t("عنوان الصفحة في نتائج البحث", "Page title in search results")}
+              hint={t(
+                "السطر الذي يُنقَر عليه في جوجل. اجعليه واضحًا ومختلفًا عن باقي الصفحات.",
+                "The line people click in Google. Make it clear and different from the other pages."
+              )}
               valueAr={draft.metaTitleAr}
               valueEn={draft.metaTitleEn}
               onAr={(v) => set({ metaTitleAr: v })}
               onEn={(v) => set({ metaTitleEn: v })}
+              /* This is the Arabic box, so its example stays the Arabic page
+                 name in both languages: an English one would invite English. */
               placeholder={page?.label}
             />
             <p className="adm-muted" style={counterStyle(titleOver)}>
-              {titleLen} / {TITLE_LIMIT} حرفًا
-              {titleOver ? " — أطول من اللازم، ستقتطع جوجل بقيّة العنوان." : ""}
+              {titleLen} / {TITLE_LIMIT} {t("حرفًا", "characters")}
+              {titleOver
+                ? t(
+                    " — أطول من اللازم، ستقتطع جوجل بقيّة العنوان.",
+                    " — too long; Google will cut off the rest of the title."
+                  )
+                : ""}
             </p>
 
             <BilingualField
               key={`desc-${selected ?? ""}`}
-              label="الوصف"
-              hint="الفقرة القصيرة تحت العنوان. اكتبيها كدعوة للقراءة، لا كقائمة كلمات مفتاحية."
+              label={t("الوصف", "Description")}
+              hint={t(
+                "الفقرة القصيرة تحت العنوان. اكتبيها كدعوة للقراءة، لا كقائمة كلمات مفتاحية.",
+                "The short paragraph under the title. Write it as an invitation to read, not as a list of keywords."
+              )}
               multiline
               rows={3}
               valueAr={draft.metaDescriptionAr}
@@ -285,33 +317,47 @@ export default function SeoSection({ toast, confirm }: SectionProps) {
               onEn={(v) => set({ metaDescriptionEn: v })}
             />
             <p className="adm-muted" style={counterStyle(descOver)}>
-              {descLen} / {DESC_LIMIT} حرفًا
-              {descOver ? " — أطول من اللازم، ستقتطع جوجل بقيّة الوصف." : ""}
+              {descLen} / {DESC_LIMIT} {t("حرفًا", "characters")}
+              {descOver
+                ? t(
+                    " — أطول من اللازم، ستقتطع جوجل بقيّة الوصف.",
+                    " — too long; Google will cut off the rest of the description."
+                  )
+                : ""}
             </p>
 
             <ImageField
-              label="صورة المشاركة"
+              label={t("صورة المشاركة", "Share image")}
               value={draft.ogImage}
               onChange={(url) => set({ ogImage: url })}
               onError={(m) => toast(m, "bad")}
-              hint="الصورة التي تظهر حين يُشارَك رابط الصفحة على LinkedIn أو واتساب. المقاس المفضّل ١٢٠٠×٦٣٠."
+              hint={t(
+                "الصورة التي تظهر حين يُشارَك رابط الصفحة على LinkedIn أو واتساب. المقاس المفضّل 1200×630.",
+                "The image shown when the page's link is shared on LinkedIn or WhatsApp. Best size: 1200×630."
+              )}
             />
 
             <div className="adm-field">
-              <span className="adm-field-label">الظهور في محركات البحث</span>
+              <span className="adm-field-label">
+                {t("الظهور في محركات البحث", "Visibility in search engines")}
+              </span>
               <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                 <Toggle
                   checked={draft.noIndex}
                   onChange={(v) => set({ noIndex: v })}
-                  label="إخفاء الصفحة عن محركات البحث"
+                  label={t("إخفاء الصفحة عن محركات البحث", "Hide the page from search engines")}
                 />
                 <span className="adm-muted">
-                  {draft.noIndex ? "مخفية عن جوجل" : "ظاهرة في نتائج جوجل"}
+                  {draft.noIndex
+                    ? t("مخفية عن جوجل", "Hidden from Google")
+                    : t("ظاهرة في نتائج جوجل", "Shown in Google results")}
                 </span>
               </div>
               <small className="adm-field-hint">
-                عند التفعيل تُزال الصفحة من نتائج جوجل، ولن يصل إليها أحد عن طريق البحث. الرابط
-                المباشر يظل يعمل.
+                {t(
+                  "عند التفعيل تُزال الصفحة من نتائج جوجل، ولن يصل إليها أحد عن طريق البحث. الرابط المباشر يظل يعمل.",
+                  "When this is on, the page is removed from Google results and no one will reach it through search. The direct link still works."
+                )}
               </small>
             </div>
 
@@ -322,15 +368,18 @@ export default function SeoSection({ toast, confirm }: SectionProps) {
               onSave={save}
               idleLabel={
                 page?.row
-                  ? `آخر تحديث ${formatDate(page.row.updatedAt)}`
-                  : "لم تُضبط هذه الصفحة بعد"
+                  ? t(
+                      `آخر تحديث ${formatDate(page.row.updatedAt)}`,
+                      `Last updated ${formatDate(page.row.updatedAt)}`
+                    )
+                  : t("لم تُضبط هذه الصفحة بعد", "This page has not been set up yet")
               }
             />
           </div>
 
           <div className="adm-panel">
             <div className="adm-panel-head">
-              <h2 className="adm-panel-title">معاينة نتيجة البحث</h2>
+              <h2 className="adm-panel-title">{t("معاينة نتيجة البحث", "Search result preview")}</h2>
             </div>
             <div style={{ maxWidth: 620 }}>
               <p
@@ -342,6 +391,7 @@ export default function SeoSection({ toast, confirm }: SectionProps) {
               </p>
               {previewTitle ? (
                 <p
+                  dir="auto"
                   style={{
                     margin: "0 0 6px",
                     fontFamily: "var(--font-messiri), serif",
@@ -357,22 +407,31 @@ export default function SeoSection({ toast, confirm }: SectionProps) {
                   className="adm-muted"
                   style={{ margin: "0 0 6px", fontSize: 14.5, lineHeight: 1.85 }}
                 >
-                  بلا عنوان — سيبقى العنوان المكتوب داخل الصفحة كما هو.
+                  {t(
+                    "بلا عنوان — سيبقى العنوان المكتوب داخل الصفحة كما هو.",
+                    "No title — the title written in the page will stay as it is."
+                  )}
                 </p>
               )}
               {previewDesc ? (
-                <p style={{ margin: 0, fontSize: 14.5, lineHeight: 1.85, color: "var(--ink)" }}>
+                <p dir="auto" style={{ margin: 0, fontSize: 14.5, lineHeight: 1.85, color: "var(--ink)" }}>
                   {previewDesc}
                 </p>
               ) : (
                 <p className="adm-muted" style={{ margin: 0, fontSize: 14.5, lineHeight: 1.85 }}>
-                  بلا وصف — ستختار جوجل جملة من الصفحة نيابةً عنك.
+                  {t(
+                    "بلا وصف — ستختار جوجل جملة من الصفحة نيابةً عنك.",
+                    "No description — Google will pick a sentence from the page for you."
+                  )}
                 </p>
               )}
             </div>
             {draft.noIndex && (
               <p className="adm-muted" style={{ marginBottom: 0 }}>
-                هذه الصفحة مخفية عن محركات البحث، فلن تظهر هذه النتيجة أصلًا.
+                {t(
+                  "هذه الصفحة مخفية عن محركات البحث، فلن تظهر هذه النتيجة أصلًا.",
+                  "This page is hidden from search engines, so this result will not appear at all."
+                )}
               </p>
             )}
           </div>

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { adminProcedure, errors, pageSlice, type Router } from "../core";
 import { dbq, one } from "@/lib/db";
+import { tr } from "@/lib/i18nServer";
 
 const COLS = `id, "storageKey", url, "fileName", "mimeType", "sizeBytes",
   width, height, "altAr", "altEn", "uploadedBy", "createdAt"`;
@@ -66,13 +67,13 @@ export const mediaRouter: Router = {
         params.push(input.altEn?.trim() || null);
         sets.push(`"altEn" = $${params.length}`);
       }
-      if (!sets.length) throw errors.badRequest("لا يوجد ما يُحفَظ.");
+      if (!sets.length) throw errors.badRequest(tr("لا يوجد ما يُحفَظ.", "Nothing to save."));
 
       const row = await one(
         `UPDATE media_assets SET ${sets.join(", ")} WHERE id = $1 RETURNING ${COLS}`,
         params
       );
-      if (!row) throw errors.notFound("الملف غير موجود.");
+      if (!row) throw errors.notFound(tr("الملف غير موجود.", "File not found."));
       return row;
     },
   }),
@@ -82,7 +83,7 @@ export const mediaRouter: Router = {
     handler: async ({ id }) => {
       // media_blobs cascades from the asset row
       const rows = await dbq(`DELETE FROM media_assets WHERE id = $1 RETURNING id`, [id]);
-      if (!rows.length) throw errors.notFound("الملف غير موجود.");
+      if (!rows.length) throw errors.notFound(tr("الملف غير موجود.", "File not found."));
       return { ok: true };
     },
   }),

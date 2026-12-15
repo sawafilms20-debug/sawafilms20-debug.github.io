@@ -15,6 +15,7 @@ import {
   relativeTime,
   useUnsavedChanges,
 } from "../ui";
+import { t, useLang } from "../i18n";
 
 type Role = "owner" | "editor";
 
@@ -30,18 +31,28 @@ type Account = {
 
 type Me = { user: { id: number; role: Role } | null };
 
-const ROLE_LABEL: Record<Role, string> = { owner: "مالكة", editor: "محرِّرة" };
+/* Pairs, read with t() where they are drawn: a module-level t() would freeze
+   the language at import. */
+const ROLE_LABEL: Record<Role, { ar: string; en: string }> = {
+  owner: { ar: "مالكة", en: "Owner" },
+  editor: { ar: "محرِّرة", en: "Editor" },
+};
+
+const roleLabel = (r: Role) => t(ROLE_LABEL[r].ar, ROLE_LABEL[r].en);
 
 export default function AdminUsersSection(props: SectionProps) {
+  useLang();
   /* The shell hides this route from an editor already. Repeating the check here
      means a future navigation change cannot expose the roster by accident. */
   if (props.role !== "owner") {
     return (
       <div className="adm-panel">
-        <h2>هذه الصفحة للمالكة فقط</h2>
+        <h2>{t("هذه الصفحة للمالكة فقط", "This page is for the owner only")}</h2>
         <p className="adm-muted">
-          إدارة حسابات الدخول متاحة لمالكة الموقع وحدها. إن احتجتِ حسابًا جديدًا أو تعديلًا في
-          الصلاحيات، اطلبيه منها.
+          {t(
+            "إدارة حسابات الدخول متاحة لمالكة الموقع وحدها. إن احتجتِ حسابًا جديدًا أو تعديلًا في الصلاحيات، اطلبيه منها.",
+            "Only the site owner can manage sign-in accounts. If you need a new account or a change in permissions, ask the owner."
+          )}
         </p>
       </div>
     );
@@ -50,6 +61,7 @@ export default function AdminUsersSection(props: SectionProps) {
 }
 
 function OwnerView({ toast, confirm, newNonce }: SectionProps) {
+  useLang();
   const [items, setItems] = useState<Account[]>([]);
   const [meId, setMeId] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
@@ -92,7 +104,7 @@ function OwnerView({ toast, confirm, newNonce }: SectionProps) {
         setErr("");
       } catch (e) {
         if (cancelled) return;
-        setErr(e instanceof RpcError ? e.message : "تعذّر تحميل الحسابات.");
+        setErr(e instanceof RpcError ? e.message : t("تعذّر تحميل الحسابات.", "Could not load accounts."));
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -138,11 +150,11 @@ function OwnerView({ toast, confirm, newNonce }: SectionProps) {
     const name = draft.name.trim();
     const email = draft.email.trim();
     if (!name || !email) {
-      toast("الاسم والبريد الإلكتروني مطلوبان.", "bad");
+      toast(t("الاسم والبريد الإلكتروني مطلوبان.", "Name and email are required."), "bad");
       return;
     }
     if (draft.password.length < 8) {
-      toast("كلمة المرور يجب ألّا تقلّ عن 8 أحرف.", "bad");
+      toast(t("كلمة المرور يجب ألّا تقلّ عن 8 أحرف.", "The password must be at least 8 characters."), "bad");
       return;
     }
     setBusy(true);
@@ -153,11 +165,14 @@ function OwnerView({ toast, confirm, newNonce }: SectionProps) {
         password: draft.password,
         role: draft.role,
       });
-      toast(`تم إنشاء حساب ${name} ✓`);
+      toast(t(`تم إنشاء حساب ${name} ✓`, `Account created for ${name} ✓`));
       setCreateOpen(false);
       reload();
     } catch (e) {
-      toast(e instanceof RpcError ? e.message : "تعذّر إنشاء الحساب.", "bad");
+      toast(
+        e instanceof RpcError ? e.message : t("تعذّر إنشاء الحساب.", "Could not create the account."),
+        "bad"
+      );
     } finally {
       setBusy(false);
     }
@@ -172,11 +187,14 @@ function OwnerView({ toast, confirm, newNonce }: SectionProps) {
     if (!editing) return;
     const name = editDraft.name.trim();
     if (!name) {
-      toast("الاسم مطلوب.", "bad");
+      toast(t("الاسم مطلوب.", "A name is required."), "bad");
       return;
     }
     if (editDraft.password && editDraft.password.length < 8) {
-      toast("كلمة المرور الجديدة يجب ألّا تقلّ عن 8 أحرف.", "bad");
+      toast(
+        t("كلمة المرور الجديدة يجب ألّا تقلّ عن 8 أحرف.", "The new password must be at least 8 characters."),
+        "bad"
+      );
       return;
     }
     setBusy(true);
@@ -189,12 +207,20 @@ function OwnerView({ toast, confirm, newNonce }: SectionProps) {
         ...(editDraft.password ? { password: editDraft.password } : {}),
       });
       toast(
-        editDraft.password ? `تم الحفظ — سُجّل خروج ${name} من كل الأجهزة ✓` : "تم حفظ التعديلات ✓"
+        editDraft.password
+          ? t(
+              `تم الحفظ — سُجّل خروج ${name} من كل الأجهزة ✓`,
+              `Saved — ${name} has been signed out on every device ✓`
+            )
+          : t("تم حفظ التعديلات ✓", "Changes saved ✓")
       );
       setEditing(null);
       reload();
     } catch (e) {
-      toast(e instanceof RpcError ? e.message : "تعذّر حفظ التعديلات.", "bad");
+      toast(
+        e instanceof RpcError ? e.message : t("تعذّر حفظ التعديلات.", "Could not save the changes."),
+        "bad"
+      );
     } finally {
       setBusy(false);
     }
@@ -204,10 +230,19 @@ function OwnerView({ toast, confirm, newNonce }: SectionProps) {
     setPendingId(a.id);
     try {
       await rpc.adminUsers.update<Account>({ id: a.id, isActive });
-      toast(isActive ? `تم تفعيل حساب ${a.name} ✓` : `تم تعطيل حساب ${a.name} ✓`);
+      toast(
+        isActive
+          ? t(`تم تفعيل حساب ${a.name} ✓`, `Account for ${a.name} activated ✓`)
+          : t(`تم تعطيل حساب ${a.name} ✓`, `Account for ${a.name} deactivated ✓`)
+      );
       reload();
     } catch (e) {
-      toast(e instanceof RpcError ? e.message : "تعذّر تغيير حالة الحساب.", "bad");
+      toast(
+        e instanceof RpcError
+          ? e.message
+          : t("تعذّر تغيير حالة الحساب.", "Could not change the account status."),
+        "bad"
+      );
     } finally {
       setPendingId(null);
     }
@@ -215,16 +250,22 @@ function OwnerView({ toast, confirm, newNonce }: SectionProps) {
 
   const remove = async (a: Account) => {
     const ok = await confirm(
-      `سيُحذف حساب ${a.name} (${a.email}) نهائيًا ولن يستطيع الدخول إلى اللوحة بعدها.`,
-      { confirmLabel: "احذفي الحساب" }
+      t(
+        `سيُحذف حساب ${a.name} (${a.email}) نهائيًا ولن يستطيع الدخول إلى اللوحة بعدها.`,
+        `The account for ${a.name} (${a.email}) will be deleted permanently. They will no longer be able to sign in to the dashboard.`
+      ),
+      { confirmLabel: t("احذفي الحساب", "Delete account") }
     );
     if (!ok) return;
     try {
       await rpc.adminUsers.delete<{ ok: boolean }>({ id: a.id });
-      toast("تم حذف الحساب ✓");
+      toast(t("تم حذف الحساب ✓", "Account deleted ✓"));
       reload();
     } catch (e) {
-      toast(e instanceof RpcError ? e.message : "تعذّر حذف الحساب.", "bad");
+      toast(
+        e instanceof RpcError ? e.message : t("تعذّر حذف الحساب.", "Could not delete the account."),
+        "bad"
+      );
     }
   };
 
@@ -232,21 +273,24 @@ function OwnerView({ toast, confirm, newNonce }: SectionProps) {
     <>
       <section className="adm-panel">
         <div className="adm-panel-head">
-          <h2>حسابات الدخول</h2>
+          <h2>{t("حسابات الدخول", "Sign-in accounts")}</h2>
           <button className="btn btn-gold" onClick={openCreate}>
-            مستخدم جديد
+            {t("مستخدم جديد", "New user")}
           </button>
         </div>
 
         {loading ? (
-          <Loading label="جارٍ تحميل الحسابات…" />
+          <Loading label={t("جارٍ تحميل الحسابات…", "Loading accounts…")} />
         ) : err ? (
           <LoadError message={err} onRetry={reload} />
         ) : items.length === 0 ? (
           <EmptyState
-            title="لا توجد حسابات بعد"
-            body="هنا تظهر كل الحسابات التي تستطيع الدخول إلى هذه اللوحة، وصلاحية كل واحدة منها."
-            actionLabel="أنشئي أول حساب"
+            title={t("لا توجد حسابات بعد", "No accounts yet")}
+            body={t(
+              "هنا تظهر كل الحسابات التي تستطيع الدخول إلى هذه اللوحة، وصلاحية كل واحدة منها.",
+              "Every account that can sign in to this dashboard appears here, with the role of each."
+            )}
+            actionLabel={t("أنشئي أول حساب", "Create the first account")}
             onAction={openCreate}
           />
         ) : (
@@ -258,7 +302,7 @@ function OwnerView({ toast, confirm, newNonce }: SectionProps) {
                     {a.name}
                     {a.id === meId && (
                       <span className="adm-chip" style={{ marginInlineStart: 8 }}>
-                        أنتِ
+                        {t("أنتِ", "You")}
                       </span>
                     )}
                   </p>
@@ -267,32 +311,41 @@ function OwnerView({ toast, confirm, newNonce }: SectionProps) {
                   </p>
                   <div className="adm-item-meta">
                     <span>
-                      {a.lastLoginAt ? `آخر دخول ${relativeTime(a.lastLoginAt)}` : "لم تدخل بعد"}
+                      {a.lastLoginAt
+                        ? t(
+                            `آخر دخول ${relativeTime(a.lastLoginAt)}`,
+                            `Last sign-in ${relativeTime(a.lastLoginAt)}`
+                          )
+                        : t("لم تدخل بعد", "Never signed in")}
                     </span>
-                    <span>أُنشئ في {formatDate(a.createdAt)}</span>
+                    <span>
+                      {t(`أُنشئ في ${formatDate(a.createdAt)}`, `Created on ${formatDate(a.createdAt)}`)}
+                    </span>
                   </div>
                 </div>
                 <div className="adm-item-actions">
                   <span className={`adm-chip ${a.role === "owner" ? "scheduled" : ""}`}>
-                    {ROLE_LABEL[a.role]}
+                    {roleLabel(a.role)}
                   </span>
-                  {!a.isActive && <span className="adm-chip archived">معطّل</span>}
+                  {!a.isActive && (
+                    <span className="adm-chip archived">{t("معطّل", "Deactivated")}</span>
+                  )}
                   <Toggle
                     checked={a.isActive}
                     disabled={pendingId === a.id}
                     onChange={(v) => setActive(a, v)}
-                    label={`تفعيل حساب ${a.name}`}
+                    label={t(`تفعيل حساب ${a.name}`, `Activate the account for ${a.name}`)}
                   />
                   <button type="button" className="adm-link" onClick={() => openEdit(a)}>
-                    تحرير
+                    {t("تحرير", "Edit")}
                   </button>
                   <button
                     type="button"
                     className="adm-link adm-danger"
                     onClick={() => remove(a)}
-                    aria-label={`حذف حساب ${a.name}`}
+                    aria-label={t(`حذف حساب ${a.name}`, `Delete the account for ${a.name}`)}
                   >
-                    حذف
+                    {t("حذف", "Delete")}
                   </button>
                 </div>
               </div>
@@ -305,28 +358,32 @@ function OwnerView({ toast, confirm, newNonce }: SectionProps) {
       <Dialog
         open={createOpen}
         onClose={() => void closeCreate()}
-        title="مستخدم جديد"
-        subtitle="حساب دخول جديد إلى لوحة التحكم."
+        title={t("مستخدم جديد", "New user")}
+        subtitle={t("حساب دخول جديد إلى لوحة التحكم.", "A new sign-in account for the dashboard.")}
         width={560}
         footer={
           <>
             <button className="btn btn-gold" onClick={submitCreate} disabled={busy}>
-              {busy ? "جارٍ الإنشاء…" : "أنشئي الحساب"}
+              {busy ? t("جارٍ الإنشاء…", "Creating…") : t("أنشئي الحساب", "Create account")}
             </button>
             <button className="adm-link" onClick={() => void closeCreate()}>
-              إلغاء
+              {t("إلغاء", "Cancel")}
             </button>
           </>
         }
       >
-        <Field label="الاسم" required>
+        <Field label={t("الاسم", "Name")} required>
           <input
             value={draft.name}
-            dir="rtl"
+            dir="auto"
             onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))}
           />
         </Field>
-        <Field label="البريد الإلكتروني" required hint="هذا هو البريد الذي تدخل به إلى اللوحة.">
+        <Field
+          label={t("البريد الإلكتروني", "Email")}
+          required
+          hint={t("هذا هو البريد الذي تدخل به إلى اللوحة.", "This is the email they will sign in with.")}
+        >
           <input
             type="email"
             dir="ltr"
@@ -335,7 +392,14 @@ function OwnerView({ toast, confirm, newNonce }: SectionProps) {
             onChange={(e) => setDraft((d) => ({ ...d, email: e.target.value }))}
           />
         </Field>
-        <Field label="كلمة المرور" required hint="8 أحرف على الأقل. سلّميها لصاحبة الحساب بنفسك.">
+        <Field
+          label={t("كلمة المرور", "Password")}
+          required
+          hint={t(
+            "8 أحرف على الأقل. سلّميها لصاحبة الحساب بنفسك.",
+            "At least 8 characters. Give it to the account holder yourself."
+          )}
+        >
           <input
             type="password"
             dir="ltr"
@@ -345,15 +409,18 @@ function OwnerView({ toast, confirm, newNonce }: SectionProps) {
           />
         </Field>
         <Field
-          label="الصلاحية"
-          hint="المحرِّرة تُدير المحتوى. المالكة تُدير المحتوى والحسابات معًا."
+          label={t("الصلاحية", "Role")}
+          hint={t(
+            "المحرِّرة تُدير المحتوى. المالكة تُدير المحتوى والحسابات معًا.",
+            "An editor manages the content. An owner manages both the content and the accounts."
+          )}
         >
           <select
             value={draft.role}
             onChange={(e) => setDraft((d) => ({ ...d, role: e.target.value as Role }))}
           >
-            <option value="editor">محرِّرة</option>
-            <option value="owner">مالكة</option>
+            <option value="editor">{roleLabel("editor")}</option>
+            <option value="owner">{roleLabel("owner")}</option>
           </select>
         </Field>
       </Dialog>
@@ -361,50 +428,60 @@ function OwnerView({ toast, confirm, newNonce }: SectionProps) {
       <Dialog
         open={!!editing}
         onClose={() => void closeEdit()}
-        title={editing ? `تعديل حساب ${editing.name}` : "تعديل الحساب"}
+        title={
+          editing
+            ? t(`تعديل حساب ${editing.name}`, `Edit the account for ${editing.name}`)
+            : t("تعديل الحساب", "Edit account")
+        }
         subtitle={editing?.email}
         width={560}
         footer={
           <>
             <button className="btn btn-gold" onClick={submitEdit} disabled={busy}>
-              {busy ? "جارٍ الحفظ…" : "حفظ"}
+              {busy ? t("جارٍ الحفظ…", "Saving…") : t("حفظ", "Save")}
             </button>
             <button className="adm-link" onClick={() => void closeEdit()}>
-              إلغاء
+              {t("إلغاء", "Cancel")}
             </button>
           </>
         }
       >
-        <Field label="الاسم" required>
+        <Field label={t("الاسم", "Name")} required>
           <input
             value={editDraft.name}
-            dir="rtl"
+            dir="auto"
             onChange={(e) => setEditDraft((d) => ({ ...d, name: e.target.value }))}
           />
         </Field>
-        <Field label="الصلاحية">
+        <Field label={t("الصلاحية", "Role")}>
           <select
             value={editDraft.role}
             onChange={(e) => setEditDraft((d) => ({ ...d, role: e.target.value as Role }))}
           >
-            <option value="editor">محرِّرة</option>
-            <option value="owner">مالكة</option>
+            <option value="editor">{roleLabel("editor")}</option>
+            <option value="owner">{roleLabel("owner")}</option>
           </select>
         </Field>
         <div className="adm-field">
-          <span className="adm-field-label">الحساب مفعَّل</span>
+          <span className="adm-field-label">{t("الحساب مفعَّل", "Account active")}</span>
           <Toggle
             checked={editDraft.isActive}
             onChange={(v) => setEditDraft((d) => ({ ...d, isActive: v }))}
-            label="الحساب مفعَّل"
+            label={t("الحساب مفعَّل", "Account active")}
           />
           <small className="adm-field-hint">
-            الحساب المعطَّل يبقى في القائمة لكنه لا يستطيع الدخول.
+            {t(
+              "الحساب المعطَّل يبقى في القائمة لكنه لا يستطيع الدخول.",
+              "A deactivated account stays on the list but cannot sign in."
+            )}
           </small>
         </div>
         <Field
-          label="كلمة مرور جديدة (اختيارية)"
-          hint="اتركيها فارغة إن لم ترغبي بتغييرها. تغييرها يُسجّل خروج هذا الشخص من كل أجهزته فورًا."
+          label={t("كلمة مرور جديدة (اختيارية)", "New password (optional)")}
+          hint={t(
+            "اتركيها فارغة إن لم ترغبي بتغييرها. تغييرها يُسجّل خروج هذا الشخص من كل أجهزته فورًا.",
+            "Leave it empty to keep the current one. Changing it signs this person out of all their devices at once."
+          )}
         >
           <input
             type="password"

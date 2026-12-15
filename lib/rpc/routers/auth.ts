@@ -19,6 +19,7 @@ import {
 } from "@/lib/auth";
 import { COOKIE_NAME } from "@/lib/auth";
 import { dbq, hasDb } from "@/lib/db";
+import { tr } from "@/lib/i18nServer";
 import { otpauthUrl, randomBase32, totpVerify } from "@/lib/totp";
 
 const email = z.string().trim().toLowerCase().email().max(320);
@@ -54,7 +55,7 @@ export const authRouter: Router = {
       const passwordOk = await verifyPassword(input.password, user?.passwordHash || DUMMY_HASH);
 
       if (!user || !passwordOk || !user.isActive) {
-        throw errors.unauthorized("البريد أو كلمة المرور غير صحيحة.");
+        throw errors.unauthorized(tr("البريد أو كلمة المرور غير صحيحة.", "Incorrect email or password."));
       }
 
       // Two-factor is asked for only AFTER the password verifies. Prompting
@@ -64,7 +65,7 @@ export const authRouter: Router = {
           return { ok: false as const, needsTotp: true as const };
         }
         if (!totpVerify(user.totpSecret, input.totpCode)) {
-          throw errors.unauthorized("رمز التحقق غير صحيح.");
+          throw errors.unauthorized(tr("رمز التحقق غير صحيح.", "Incorrect verification code."));
         }
       }
 
@@ -110,7 +111,7 @@ export const authRouter: Router = {
     handler: async (input, ctx) => {
       const row = await findByEmail(ctx.admin.email);
       if (!row || !(await verifyPassword(input.current, row.passwordHash))) {
-        throw errors.unauthorized("كلمة المرور الحالية غير صحيحة.");
+        throw errors.unauthorized(tr("كلمة المرور الحالية غير صحيحة.", "The current password is incorrect."));
       }
       await dbq(`UPDATE admin_users SET "passwordHash" = $2 WHERE id = $1`, [
         ctx.admin.id,
@@ -143,7 +144,7 @@ export const authRouter: Router = {
     input: z.object({ secret: z.string().min(16).max(64), code: z.string().max(10) }),
     handler: async (input, ctx) => {
       if (!totpVerify(input.secret, input.code)) {
-        throw errors.badRequest("الرمز غير صحيح. جرّبي مرة أخرى.");
+        throw errors.badRequest(tr("الرمز غير صحيح. جرّبي مرة أخرى.", "That code is incorrect. Try again."));
       }
       await dbq(`UPDATE admin_users SET "totpSecret" = $2 WHERE id = $1`, [
         ctx.admin.id,
@@ -158,7 +159,7 @@ export const authRouter: Router = {
     handler: async (input, ctx) => {
       const row = await findByEmail(ctx.admin.email);
       if (!row || !(await verifyPassword(input.password, row.passwordHash))) {
-        throw errors.unauthorized("كلمة المرور غير صحيحة.");
+        throw errors.unauthorized(tr("كلمة المرور غير صحيحة.", "Incorrect password."));
       }
       await dbq(`UPDATE admin_users SET "totpSecret" = NULL WHERE id = $1`, [ctx.admin.id]);
       return { ok: true };

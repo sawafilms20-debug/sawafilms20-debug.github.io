@@ -1,0 +1,56 @@
+/* The scheduler behind instrumentation.ts: publishes articles whose scheduled
+   time has come. Loaded only in the Node.js runtime (see instrumentation.ts).
+
+   Off unless both the database and the GitHub token are configured, never
+   during `next build`, and never under `next dev`: a laptop with the real token
+   in its environment must not commit to the live site on its own.
+   RK_SCHEDULER=off turns it off anywhere. */
+
+const EVERY_MS = 5 * 60 * 1000;
+// Let start-up (migrations, the first requests) settle before the first tick.
+const FIRST_TICK_MS = 60 * 1000;
+// After a failed publish, wait before trying again rather than hitting GitHub
+// every five minutes with a run that is going to fail the same way.
+const BACKOFF_MS = 30 * 60 * 1000;
+
+declare global {
+  // eslint-disable-next-line no-var
+  var _rkSchedulerStarted: boolean | undefined;
+}
+
+export async function startScheduler() {
+  if (process.env.NEXT_PHASE === "phase-production-build") return;
+  if (process.env.NODE_ENV !== "production") return;
+  if (process.env.RK_SCHEDULER === "off") return;
+  if (!process.env.DATABASE_URL || !process.env.GITHUB_TOKEN) return;
+  if (globalThis._rkSchedulerStarted) return;
+  globalThis._rkSchedulerStarted = true;
+
+  const { autoPublishDue } = await import("./publish");
+  const { recordError } = await import("./errorLog");
+
+  let running = false;
+  let pausedUntil = 0;
+
+  const tick = async () => {
+    if (running || Date.now() < pausedUntil) return;
+    running = true;
+    try {
+      await autoPublishDue();
+    } catch (e) {
+      pausedUntil = Date.now() + BACKOFF_MS;
+      await recordError(
+        `النشر التلقائي للمقالات المجدولة تعذّر: ${e instanceof Error ? e.message : String(e)}`,
+        e instanceof Error ? e.stack : undefined,
+        "scheduler"
+      );
+    } finally {
+      running = false;
+    }
+  };
+
+  setTimeout(() => {
+    void tick();
+    setInterval(() => void tick(), EVERY_MS).unref?.();
+  }, FIRST_TICK_MS).unref?.();
+}

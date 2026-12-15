@@ -1,7 +1,8 @@
 import { z } from "zod";
 import { adminProcedure, type Router } from "../core";
 import { dbq } from "@/lib/db";
-import { PAGES, sectionLabel } from "@/lib/pageRegistry";
+import { tr } from "@/lib/i18nServer";
+import { PAGES, sectionLabel, sectionLabelEn } from "@/lib/pageRegistry";
 
 /* The quick search (⌘K) in the dashboard. One round trip, a handful of hits
    per kind, so a name she half-remembers finds the message, the article or the
@@ -43,11 +44,13 @@ function snippet(text: string, q: string, width = 70): string {
   return (start > 0 ? "…" : "") + t.slice(start, end) + (end < t.length ? "…" : "");
 }
 
-const ENQUIRY_STATUS: Record<string, string> = {
-  new: "جديدة",
-  read: "مقروءة",
-  replied: "تم الرد",
-  archived: "مؤرشفة",
+/* Both languages per status; tr() picks the request's when the hit is built
+   (a module-level tr() would run before any request and always answer Arabic). */
+const ENQUIRY_STATUS: Record<string, { ar: string; en: string }> = {
+  new: { ar: "جديدة", en: "New" },
+  read: { ar: "مقروءة", en: "Read" },
+  replied: { ar: "تم الرد", en: "Replied" },
+  archived: { ar: "مؤرشفة", en: "Archived" },
 };
 
 export const searchRouter: Router = {
@@ -107,15 +110,20 @@ export const searchRouter: Router = {
 
       for (const a of articles) {
         const state =
-          a.status === "published" ? "منشور" : a.scheduledAt ? "مجدول" : "مسودة";
+          a.status === "published"
+            ? tr("منشور", "Published")
+            : a.scheduledAt
+              ? tr("مجدول", "Scheduled")
+              : tr("مسودة", "Draft");
         items.push({ kind: "article", id: a.id, title: a.titleAr, sub: state, section: "articles" });
       }
       for (const e of enquiries) {
+        const status = ENQUIRY_STATUS[e.status];
         items.push({
           kind: "enquiry",
           id: e.id,
           title: e.name,
-          sub: `${ENQUIRY_STATUS[e.status] || e.status} · ${snippet(e.message, q, 50)}`,
+          sub: `${status ? tr(status.ar, status.en) : e.status} · ${snippet(e.message, q, 50)}`,
           section: "enquiries",
         });
       }
@@ -124,7 +132,11 @@ export const searchRouter: Router = {
           kind: "subscriber",
           id: s.id,
           title: s.name || s.email,
-          sub: s.name ? s.email : s.isActive ? "مشترك" : "ألغى الاشتراك",
+          sub: s.name
+            ? s.email
+            : s.isActive
+              ? tr("مشترك", "Subscribed")
+              : tr("ألغى الاشتراك", "Unsubscribed"),
           section: "newsletter",
         });
       }
@@ -163,12 +175,19 @@ export const searchRouter: Router = {
           if (entry.contentType !== "text" && entry.contentType !== "richtext") continue;
           const id = `${page.key}.${entry.sectionKey}.${entry.contentKey}`;
           const text = plain(current.get(id) ?? entry.defaultText);
-          if (!text.toLowerCase().includes(needle) && !entry.labelAr.includes(q)) continue;
+          if (
+            !text.toLowerCase().includes(needle) &&
+            !entry.labelAr.includes(q) &&
+            !entry.labelEn.toLowerCase().includes(needle)
+          ) continue;
           items.push({
             kind: "page",
             id,
             title: snippet(text, q, 60),
-            sub: `${page.label} · ${sectionLabel(entry.sectionKey)}`,
+            sub: tr(
+              `${page.label} · ${sectionLabel(entry.sectionKey)}`,
+              `${page.labelEn} · ${sectionLabelEn(entry.sectionKey)}`
+            ),
             section: "pageText",
           });
           if (++pageHits >= PER_KIND) break outer;

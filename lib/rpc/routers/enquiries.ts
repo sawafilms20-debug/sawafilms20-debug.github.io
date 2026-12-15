@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { adminProcedure, errors, pageSlice, type Router } from "../core";
 import { dbq, one } from "@/lib/db";
+import { tr } from "@/lib/i18nServer";
 
 const COLS = `id, name, email, phone, "serviceInterest", message, source,
   "utmSource", "utmCampaign", status, notes, "createdAt", "updatedAt"`;
@@ -54,7 +55,7 @@ export const enquiriesRouter: Router = {
     input: z.object({ id: z.number().int().positive() }),
     handler: async ({ id }) => {
       const row = await one(`SELECT ${COLS} FROM enquiries WHERE id = $1`, [id]);
-      if (!row) throw errors.notFound("الرسالة غير موجودة.");
+      if (!row) throw errors.notFound(tr("الرسالة غير موجودة.", "Message not found."));
       return row;
     },
   }),
@@ -69,7 +70,7 @@ export const enquiriesRouter: Router = {
         `UPDATE enquiries SET status = $2 WHERE id = $1 RETURNING ${COLS}`,
         [id, status]
       );
-      if (!row) throw errors.notFound("الرسالة غير موجودة.");
+      if (!row) throw errors.notFound(tr("الرسالة غير موجودة.", "Message not found."));
       return row;
     },
   }),
@@ -95,7 +96,7 @@ export const enquiriesRouter: Router = {
         `UPDATE enquiries SET notes = $2 WHERE id = $1 RETURNING ${COLS}`,
         [id, notes]
       );
-      if (!row) throw errors.notFound("الرسالة غير موجودة.");
+      if (!row) throw errors.notFound(tr("الرسالة غير موجودة.", "Message not found."));
       return row;
     },
   }),
@@ -104,7 +105,7 @@ export const enquiriesRouter: Router = {
     input: z.object({ id: z.number().int().positive() }),
     handler: async ({ id }) => {
       const rows = await dbq(`DELETE FROM enquiries WHERE id = $1 RETURNING id`, [id]);
-      if (!rows.length) throw errors.notFound("الرسالة غير موجودة.");
+      if (!rows.length) throw errors.notFound(tr("الرسالة غير موجودة.", "Message not found."));
       return { ok: true };
     },
   }),

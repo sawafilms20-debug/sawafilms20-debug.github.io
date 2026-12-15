@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { t, useLang } from "./i18n";
 
 /* Small SVG chart pieces for the analytics screen.
 
@@ -8,7 +9,10 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "rea
    comparison (gold for the main figure, espresso for the second), a single-hue
    ramp for rankings, and the number written next to every mark so the shape is
    a reading aid and never the only carrier of the value. Styles live in
-   styles/analytics.css under .an-. */
+   styles/analytics.css under .an-.
+
+   The plots are drawn left to right in both languages (time runs that way);
+   only their words follow the language on screen. */
 
 const en = (n: number) => Math.round(n).toLocaleString("en");
 
@@ -26,15 +30,19 @@ export function DeltaChip({
   /** How the previous value reads in words, for the tooltip and screen readers. */
   previousLabel?: string;
 }) {
+  useLang();
   if (previous === null || previous === undefined || !Number.isFinite(previous)) return null;
-  const was = previousLabel ? ` (كان ${previousLabel})` : "";
+  const was = previousLabel ? t(` (كان ${previousLabel})`, ` (was ${previousLabel})`) : "";
 
   if (previous === 0) {
     if (current === 0) return null;
     return (
-      <span className="an-delta is-up" title={`لم يكن شيء في المدة السابقة${was}`}>
-        <span aria-hidden="true">▲</span> جديد
-        <span className="adm-sr"> مقارنة بالمدة السابقة</span>
+      <span
+        className="an-delta is-up"
+        title={t(`لم يكن شيء في المدة السابقة${was}`, `Nothing in the previous period${was}`)}
+      >
+        <span aria-hidden="true">▲</span> {t("جديد", "New")}
+        <span className="adm-sr">{t(" مقارنة بالمدة السابقة", " compared with the previous period")}</span>
       </span>
     );
   }
@@ -47,14 +55,20 @@ export function DeltaChip({
 
   if (Math.abs(change) < 0.005) {
     return (
-      <span className="an-delta is-flat" title={`بلا تغيير يُذكر عن المدة السابقة${was}`}>
+      <span
+        className="an-delta is-flat"
+        title={t(`بلا تغيير يُذكر عن المدة السابقة${was}`, `No real change from the previous period${was}`)}
+      >
         <span aria-hidden="true">=</span> {shown}%
-        <span className="adm-sr"> بلا تغيير عن المدة السابقة</span>
+        <span className="adm-sr">{t(" بلا تغيير عن المدة السابقة", " no change from the previous period")}</span>
       </span>
     );
   }
   const up = change > 0;
-  const words = `${up ? "ارتفاع" : "انخفاض"} ${shown}% عن المدة السابقة${was}`;
+  const words = t(
+    `${up ? "ارتفاع" : "انخفاض"} ${shown}% عن المدة السابقة${was}`,
+    `${up ? "Up" : "Down"} ${shown}% from the previous period${was}`
+  );
   return (
     <span className={`an-delta ${up ? "is-up" : "is-down"}`} title={words}>
       <span aria-hidden="true">{up ? "▲" : "▼"}</span> {shown}%
@@ -130,6 +144,7 @@ export function LineChart({
   ariaLabel: string;
   formatValue?: (n: number) => string;
 }) {
+  useLang();
   const wrap = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   const [hover, setHover] = useState<number | null>(null);
@@ -153,7 +168,7 @@ export function LineChart({
   );
 
   if (n === 0) {
-    return <p className="an-empty">لا توجد بيانات لرسم المنحنى بعد.</p>;
+    return <p className="an-empty">{t("لا توجد بيانات لرسم المنحنى بعد.", "No data to draw the chart yet.")}</p>;
   }
 
   const padL = 44;
@@ -188,7 +203,7 @@ export function LineChart({
   const activeX = active === null ? 0 : x(active);
   const tipAlign = active === null ? "center" : activeX < padL + 70 ? "start" : activeX > w - 90 ? "end" : "center";
   const describe = (i: number) =>
-    `${labels[i]}: ${series.map((s) => `${s.label} ${formatValue(s.values[i] ?? 0)}`).join("، ")}`;
+    `${labels[i]}: ${series.map((s) => `${s.label} ${formatValue(s.values[i] ?? 0)}`).join(t("، ", ", "))}`;
 
   return (
     <figure className="an-line">
@@ -198,7 +213,10 @@ export function LineChart({
         style={{ height: h }}
         tabIndex={0}
         role="group"
-        aria-label={`${ariaLabel}. استعملي السهمين لقراءة كل يوم.`}
+        aria-label={t(
+          `${ariaLabel}. استعملي السهمين لقراءة كل يوم.`,
+          `${ariaLabel}. Use the arrow keys to read each day.`
+        )}
         aria-describedby={tableId}
         onPointerMove={(e) => setHover(nearest(e.clientX))}
         onPointerDown={(e) => setHover(nearest(e.clientX))}
@@ -301,7 +319,7 @@ export function LineChart({
         <caption>{ariaLabel}</caption>
         <thead>
           <tr>
-            <th scope="col">التاريخ</th>
+            <th scope="col">{t("التاريخ", "Date")}</th>
             {series.map((s) => (
               <th key={s.key} scope="col">
                 {s.label}
@@ -343,13 +361,24 @@ export function ChartLegend({ items }: { items: { label: string; tone: "gold" | 
 export type FunnelStep = { key: string; label: string; n: number; hint?: string };
 
 /** Each step as a bar against the first, with its share of the first written out. */
-export function FunnelBars({ steps }: { steps: FunnelStep[] }) {
+export function FunnelBars({
+  steps,
+  shareOf,
+}: {
+  steps: FunnelStep[];
+  /** How the first step reads after "12% of …" ("visitors"); its label when
+   *  omitted. English wants it in lower case mid-sentence. */
+  shareOf?: string;
+}) {
+  useLang();
   const base = Math.max(1, steps[0]?.n ?? 0);
+  const of = shareOf ?? steps[0]?.label ?? "";
   return (
     <ol className="an-funnel">
       {steps.map((s, i) => {
         const share = (s.n / base) * 100;
         const strength = 0.92 - (0.6 * i) / Math.max(1, steps.length - 1);
+        const shown = `${share < 10 ? share.toFixed(1).replace(/\.0$/, "") : Math.round(share)}%`;
         return (
           <li key={s.key} className="an-funnel-step">
             <div className="an-funnel-head">
@@ -370,7 +399,7 @@ export function FunnelBars({ steps }: { steps: FunnelStep[] }) {
             </div>
             {i > 0 && (
               <span className="an-funnel-share">
-                {steps[0].n > 0 ? `${share < 10 ? share.toFixed(1).replace(/\.0$/, "") : Math.round(share)}% من ${steps[0].label}` : "—"}
+                {steps[0].n > 0 ? t(`${shown} من ${of}`, `${shown} of ${of}`) : "—"}
               </span>
             )}
           </li>
@@ -400,7 +429,7 @@ export function BarList({
   rows: BarRow[];
   /** Shares are computed against this; omit to show counts only. */
   total?: number;
-  /** Read out after each count, e.g. «زيارة». */
+  /** Read out after each count, e.g. «زيارة» / "visits". */
   unit?: string;
 }) {
   const max = Math.max(1, ...rows.map((r) => r.n));

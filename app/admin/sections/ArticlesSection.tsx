@@ -25,6 +25,7 @@ import {
   slugify,
   useUnsavedChanges,
 } from "../ui";
+import { t, useLang } from "../i18n";
 import type { SectionProps } from "../types";
 
 /* The blog: a list of everything written, and one dialog that writes it.
@@ -53,6 +54,9 @@ type ArticleRow = {
   updatedAt: string;
   /** Imported from a LinkedIn post rather than written here. */
   fromLinkedIn?: boolean;
+  /** The public site serves a page at this slug right now (server-side
+   *  record of the last publish). Older servers leave it out. */
+  onSite?: boolean;
 };
 
 type ArticleFull = ArticleRow & {
@@ -225,8 +229,15 @@ function readingMinutes(words: number): number {
   return Math.max(1, Math.round(words / 180));
 }
 
+/** «5 دقائق» / "5 min". Called at render time only (t() reads the language). */
 function minutesLabel(n: number): string {
-  return n >= 3 && n <= 10 ? `${n} دقائق` : `${n} دقيقة`;
+  return t(n >= 3 && n <= 10 ? `${n} دقائق` : `${n} دقيقة`, `${n} min`);
+}
+
+/** An English counted noun: "1 article", "3 articles". The Arabic beside it
+ *  keeps the wording it always had. */
+function enCount(n: number, one: string, many: string): string {
+  return `${n} ${n === 1 ? one : many}`;
 }
 
 /* ------------------------------------------------------------------ view */
@@ -239,6 +250,7 @@ export default function ArticlesSection({
   intent,
   publishState,
 }: SectionProps) {
+  const lang = useLang();
   /* Two things live on this screen: the blog, and the LinkedIn posts waiting
      to become part of it. They are separate views rather than another status
      filter, because a LinkedIn post is not an article yet — it has no slug, no
@@ -312,12 +324,20 @@ export default function ArticlesSection({
     setImporting(true);
     try {
       const r = await rpc.publish.importLegacy<{ articles: number; enquiries: number }>();
-      toast(`استُوردت ${r.articles} مقالة ✓`);
+      toast(
+        t(
+          `استُوردت ${r.articles} مقالة ✓`,
+          `${enCount(r.articles, "article", "articles")} imported ✓`
+        )
+      );
       setPendingImport([]);
       setRefreshNonce((n) => n + 1);
       onCountsChanged();
     } catch (e) {
-      toast(e instanceof RpcError ? e.message : "تعذّر استيراد المقالات.", "bad");
+      toast(
+        e instanceof RpcError ? e.message : t("تعذّر استيراد المقالات.", "Could not import the articles."),
+        "bad"
+      );
     } finally {
       setImporting(false);
     }
@@ -340,6 +360,7 @@ export default function ArticlesSection({
     slug: string;
     status: string;
     publishedAt: string | null;
+    onSite?: boolean;
   } | null>(null);
   const [errors, setErrors] = useState<{ titleAr?: string; slug?: string }>({});
   const [slugTouched, setSlugTouched] = useState(false);
@@ -400,7 +421,9 @@ export default function ArticlesSection({
         if (cancelled) return;
         setItems([]);
         setTotal(0);
-        setListError(e instanceof RpcError ? e.message : "تعذّر تحميل المقالات.");
+        setListError(
+          e instanceof RpcError ? e.message : t("تعذّر تحميل المقالات.", "Could not load the articles.")
+        );
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -423,11 +446,13 @@ export default function ArticlesSection({
       setSavedLabel("");
       return;
     }
-    const render = () => setSavedLabel(`حُفظ ${relativeTime(savedAt)}`);
+    const render = () =>
+      setSavedLabel(t(`حُفظ ${relativeTime(savedAt)}`, `Saved ${relativeTime(savedAt)}`));
     render();
-    const t = setInterval(render, 20000);
-    return () => clearInterval(t);
-  }, [savedAt]);
+    const timer = setInterval(render, 20000);
+    return () => clearInterval(timer);
+    // `lang`: the label is text, so a language switch redraws it at once.
+  }, [savedAt, lang]);
 
   const patch = useCallback((p: Partial<Draft>) => {
     setDraft((d) => (d ? { ...d, ...p } : d));
@@ -444,10 +469,17 @@ export default function ArticlesSection({
     let start = BLANK;
     const kept = readLocalDraft();
     if (kept) {
-      const title = kept.draft.titleAr.trim() || "بلا عنوان";
+      const title = kept.draft.titleAr.trim() || t("بلا عنوان", "Untitled");
       const answer = await confirm(
-        `وجدنا مقالًا جديدًا لم يُحفظ بعد: «${title}»، آخر كتابة فيه ${relativeTime(kept.at)}. تكملين منه؟`,
-        { confirmLabel: "أكملي المقال", altLabel: "ابدئي مقالًا فارغًا", danger: false }
+        t(
+          `وجدنا مقالًا جديدًا لم يُحفظ بعد: «${title}»، آخر كتابة فيه ${relativeTime(kept.at)}. تكملين منه؟`,
+          `There is a new article that was never saved: “${title}”, last edited ${relativeTime(kept.at)}. Continue with it?`
+        ),
+        {
+          confirmLabel: t("أكملي المقال", "Continue the article"),
+          altLabel: t("ابدئي مقالًا فارغًا", "Start a blank article"),
+          danger: false,
+        }
       );
       if (answer === true) start = kept.draft;
       else if (answer === "alt") clearLocalDraft();
@@ -482,11 +514,11 @@ export default function ArticlesSection({
         setDraft(d);
         setBaseline(serialize(d));
         setSavedRow({ slug: row.slug, status: d.status });
-        setOpened({ slug: row.slug, status: row.status, publishedAt: row.publishedAt });
+        setOpened({ slug: row.slug, status: row.status, publishedAt: row.publishedAt, onSite: row.onSite });
         // An existing slug is already hers; retitling must not rewrite a live URL.
         setSlugTouched(true);
       } catch (e) {
-        toast(e instanceof RpcError ? e.message : "تعذّر فتح المقال.", "bad");
+        toast(e instanceof RpcError ? e.message : t("تعذّر فتح المقال.", "Could not open the article."), "bad");
         setEditorOpen(false);
       } finally {
         setEditorLoading(false);
@@ -517,16 +549,19 @@ export default function ArticlesSection({
     }
   }, [openNew, openArticle]);
 
-  /* Only an article published before the last site publish has a page at its
-     URL. Anything later is «منشور» in the dashboard and a 404 on the site. */
-  const isLive = (st: string, publishedAt: string | null) => {
+  /* Whether the site serves a page at this article's URL. The server keeps
+     that record (site_articles); the dates alone cannot say it, because an
+     article taken down and switched back to «منشور» keeps its old date but has
+     no page until the next publish. The date comparison is only the fallback
+     for a server that does not send it yet. */
+  const isLive = (r: { status: string; publishedAt: string | null; onSite?: boolean }) => {
+    if (typeof r.onSite === "boolean") return r.onSite;
     const last = publishState?.lastPublishedAt;
-    if (st !== "published" || !publishedAt || !last) return false;
-    return new Date(publishedAt).getTime() <= new Date(last).getTime();
+    if (r.status !== "published" || !r.publishedAt || !last) return false;
+    return new Date(r.publishedAt).getTime() <= new Date(last).getTime();
   };
 
-  const liveSlug =
-    opened && isLive(opened.status, opened.publishedAt) ? opened.slug : null;
+  const liveSlug = opened && isLive(opened) ? opened.slug : null;
 
   const closeNow = useCallback(() => {
     setEditorOpen(false);
@@ -539,10 +574,16 @@ export default function ArticlesSection({
   const closeEditor = useCallback(async () => {
     const live = liveRef.current;
     if (live.draft && serialize(live.draft) !== live.baseline) {
-      const ok = await confirm("لديك تعديلات لم تُحفظ بعد. هل تغلقين المحرّر وتفقدينها؟", {
-        confirmLabel: "أغلقي دون حفظ",
-        danger: true,
-      });
+      const ok = await confirm(
+        t(
+          "لديك تعديلات لم تُحفظ بعد. هل تغلقين المحرّر وتفقدينها؟",
+          "You have unsaved changes. Close the editor and lose them?"
+        ),
+        {
+          confirmLabel: t("أغلقي دون حفظ", "Close without saving"),
+          danger: true,
+        }
+      );
       if (!ok) return;
       // She chose to drop it, so the browser copy must not come back either.
       if (live.draft.id === null) clearLocalDraft();
@@ -563,8 +604,17 @@ export default function ArticlesSection({
       if (!d.titleAr.trim() || !d.slug.trim()) {
         if (mode === "manual") {
           setErrors({
-            ...(d.titleAr.trim() ? {} : { titleAr: "اكتبي عنوان المقال بالعربية قبل الحفظ." }),
-            ...(d.slug.trim() ? {} : { slug: "الرابط مطلوب قبل الحفظ." }),
+            ...(d.titleAr.trim()
+              ? {}
+              : {
+                  titleAr: t(
+                    "اكتبي عنوان المقال بالعربية قبل الحفظ.",
+                    "Write the article’s Arabic title before saving."
+                  ),
+                }),
+            ...(d.slug.trim()
+              ? {}
+              : { slug: t("الرابط مطلوب قبل الحفظ.", "The link is required before saving.") }),
           });
           focusFirstError();
         }
@@ -596,13 +646,16 @@ export default function ArticlesSection({
         if (mode === "manual") {
           toast(
             payload.status === "published" && liveSlug === null
-              ? "حُفظ المقال ✓ — يظهر للزوّار بعد «نشر على الموقع»."
-              : "حُفظ المقال ✓"
+              ? t(
+                  "حُفظ المقال ✓ — يظهر للزوّار بعد «نشر على الموقع».",
+                  "Article saved ✓ — visitors see it after “Publish to site”."
+                )
+              : t("حُفظ المقال ✓", "Article saved ✓")
           );
         }
         return true;
       } catch (e) {
-        toast(e instanceof RpcError ? e.message : "تعذّر حفظ المقال.", "bad");
+        toast(e instanceof RpcError ? e.message : t("تعذّر حفظ المقال.", "Could not save the article."), "bad");
         return false;
       } finally {
         setSaving(false);
@@ -671,8 +724,15 @@ export default function ArticlesSection({
 
     if (next === "published" && untouchedImport(row)) {
       const answer = await confirm(
-        `«${row.titleAr}» جاء من LinkedIn ولم تفتحيه بعد. يُنشر كما هو؟`,
-        { confirmLabel: "انشريه كما هو", altLabel: "افتحي المحرّر", danger: false }
+        t(
+          `«${row.titleAr}» جاء من LinkedIn ولم تفتحيه بعد. يُنشر كما هو؟`,
+          `“${row.titleAr}” came from LinkedIn and has not been opened yet. Publish it as it is?`
+        ),
+        {
+          confirmLabel: t("انشريه كما هو", "Publish as it is"),
+          altLabel: t("افتحي المحرّر", "Open the editor"),
+          danger: false,
+        }
       );
       // Escape means she changed her mind — not "open the editor". A dialog
       // that opens something when you dismiss it is a dialog you cannot leave.
@@ -701,11 +761,20 @@ export default function ArticlesSection({
       onCountsChanged();
       toast(
         next === "published"
-          ? "حُفظ كمنشور ✓ — يظهر للزوّار بعد «نشر على الموقع» في الأعلى."
-          : "أصبح المقال مسودة ✓ — يختفي عن الموقع بعد «نشر على الموقع»."
+          ? t(
+              "حُفظ كمنشور ✓ — يظهر للزوّار بعد «نشر على الموقع» في الأعلى.",
+              "Saved as published ✓ — visitors see it after “Publish to site” at the top."
+            )
+          : t(
+              "أصبح المقال مسودة ✓ — يختفي عن الموقع بعد «نشر على الموقع».",
+              "The article is a draft now ✓ — it leaves the site after “Publish to site”."
+            )
       );
     } catch (e) {
-      toast(e instanceof RpcError ? e.message : "تعذّر تغيير حالة المقال.", "bad");
+      toast(
+        e instanceof RpcError ? e.message : t("تعذّر تغيير حالة المقال.", "Could not change the article’s status."),
+        "bad"
+      );
     } finally {
       setBusyId(null);
     }
@@ -715,31 +784,37 @@ export default function ArticlesSection({
     setBusyId(row.id);
     try {
       const copy = await rpc.articles.duplicate<ArticleFull>({ id: row.id });
-      toast(`أُنشئت نسخة كمسودة: ${copy.slug} ✓`);
+      toast(t(`أُنشئت نسخة كمسودة: ${copy.slug} ✓`, `Copy created as a draft: ${copy.slug} ✓`));
       setRefreshNonce((n) => n + 1);
       onCountsChanged();
     } catch (e) {
-      toast(e instanceof RpcError ? e.message : "تعذّر نسخ المقال.", "bad");
+      toast(e instanceof RpcError ? e.message : t("تعذّر نسخ المقال.", "Could not duplicate the article."), "bad");
     } finally {
       setBusyId(null);
     }
   };
 
   const deleteRow = async (row: ArticleRow) => {
-    const ok = await confirm(`سيُحذف «${row.titleAr}» نهائيًا، ولا يمكن التراجع عن ذلك.`, {
-      confirmLabel: "احذفي المقال",
-      danger: true,
-    });
+    const ok = await confirm(
+      t(
+        `سيُحذف «${row.titleAr}» نهائيًا، ولا يمكن التراجع عن ذلك.`,
+        `“${row.titleAr}” will be deleted for good. This cannot be undone.`
+      ),
+      {
+        confirmLabel: t("احذفي المقال", "Delete the article"),
+        danger: true,
+      }
+    );
     if (!ok) return;
     setBusyId(row.id);
     try {
       await rpc.articles.delete({ id: row.id });
-      toast("حُذف المقال ✓");
+      toast(t("حُذف المقال ✓", "Article deleted ✓"));
       if (items.length === 1 && page > 1) setPage(page - 1);
       else setRefreshNonce((n) => n + 1);
       onCountsChanged();
     } catch (e) {
-      toast(e instanceof RpcError ? e.message : "تعذّر حذف المقال.", "bad");
+      toast(e instanceof RpcError ? e.message : t("تعذّر حذف المقال.", "Could not delete the article."), "bad");
     } finally {
       setBusyId(null);
     }
@@ -755,8 +830,17 @@ export default function ArticlesSection({
       const unread = items.filter((i) => selected.includes(i.id) && untouchedImport(i));
       if (unread.length) {
         const answer = await confirm(
-          `${unread.length} من المقالات المحدَّدة جاءت من LinkedIn ولم تفتحيها بعد. تُنشر كما هي؟`,
-          { confirmLabel: "انشريها كما هي", altLabel: "افتحي الأول", danger: false }
+          t(
+            `${unread.length} من المقالات المحدَّدة جاءت من LinkedIn ولم تفتحيها بعد. تُنشر كما هي؟`,
+            unread.length === 1
+              ? "1 of the selected articles came from LinkedIn and has not been opened yet. Publish it as it is?"
+              : `${unread.length} of the selected articles came from LinkedIn and have not been opened yet. Publish them as they are?`
+          ),
+          {
+            confirmLabel: t("انشريها كما هي", "Publish as they are"),
+            altLabel: t("افتحي الأول", "Open the first one"),
+            danger: false,
+          }
         );
         if (answer === "alt") {
           void openArticle(unread[0].id);
@@ -768,8 +852,13 @@ export default function ArticlesSection({
 
     if (next === "draft") {
       const ok = await confirm(
-        `سيُخفى ${selected.length} مقال عن الموقع ويعود مسودة. هل تتابعين؟`,
-        { confirmLabel: "حوّليها إلى مسودة", danger: false }
+        t(
+          `سيُخفى ${selected.length} مقال عن الموقع ويعود مسودة. هل تتابعين؟`,
+          selected.length === 1
+            ? "1 article will be taken off the site and become a draft again. Continue?"
+            : `${selected.length} articles will be taken off the site and become drafts again. Continue?`
+        ),
+        { confirmLabel: t("حوّليها إلى مسودة", "Switch to draft"), danger: false }
       );
       if (!ok) return;
     }
@@ -777,34 +866,43 @@ export default function ArticlesSection({
       const r = await rpc.articles.bulkStatus<{ updated: number }>({ ids: selected, status: next });
       toast(
         next === "published"
-          ? `حُفظ ${r.updated} مقال كمنشور ✓ — تظهر للزوّار بعد «نشر على الموقع».`
-          : `أصبح ${r.updated} مقال مسودة ✓ — تختفي عن الموقع بعد «نشر على الموقع».`
+          ? t(
+              `حُفظ ${r.updated} مقال كمنشور ✓ — تظهر للزوّار بعد «نشر على الموقع».`,
+              `${enCount(r.updated, "article", "articles")} saved as published ✓ — visitors see them after “Publish to site”.`
+            )
+          : t(
+              `أصبح ${r.updated} مقال مسودة ✓ — تختفي عن الموقع بعد «نشر على الموقع».`,
+              `${enCount(r.updated, "article", "articles")} switched to draft ✓ — they leave the site after “Publish to site”.`
+            )
       );
       setSelected([]);
       setRefreshNonce((n) => n + 1);
       onCountsChanged();
     } catch (e) {
-      toast(e instanceof RpcError ? e.message : "تعذّر تنفيذ العملية.", "bad");
+      toast(e instanceof RpcError ? e.message : t("تعذّر تنفيذ العملية.", "Could not complete the action."), "bad");
     }
   };
 
   const bulkRemove = async () => {
     if (!selected.length) return;
     const ok = await confirm(
-      `سيُحذف ${selected.length} مقال نهائيًا، ولا يمكن التراجع عن ذلك.`,
-      { confirmLabel: "احذفيها", danger: true }
+      t(
+        `سيُحذف ${selected.length} مقال نهائيًا، ولا يمكن التراجع عن ذلك.`,
+        `${enCount(selected.length, "article", "articles")} will be deleted for good. This cannot be undone.`
+      ),
+      { confirmLabel: t("احذفيها", "Delete"), danger: true }
     );
     if (!ok) return;
     try {
       const r = await rpc.articles.bulkDelete<{ deleted: number }>({ ids: selected });
-      toast(`حُذف ${r.deleted} مقال ✓`);
+      toast(t(`حُذف ${r.deleted} مقال ✓`, `${enCount(r.deleted, "article", "articles")} deleted ✓`));
       const remaining = items.length - selected.length;
       setSelected([]);
       if (remaining <= 0 && page > 1) setPage(page - 1);
       else setRefreshNonce((n) => n + 1);
       onCountsChanged();
     } catch (e) {
-      toast(e instanceof RpcError ? e.message : "تعذّر حذف المقالات.", "bad");
+      toast(e instanceof RpcError ? e.message : t("تعذّر حذف المقالات.", "Could not delete the articles."), "bad");
     }
   };
 
@@ -854,10 +952,10 @@ export default function ArticlesSection({
         <Segmented<"articles" | "linkedin">
           value={view}
           onChange={setView}
-          ariaLabel="ما الذي تعرضينه"
+          ariaLabel={t("ما الذي تعرضينه", "What to show")}
           options={[
-            { value: "articles", label: "المقالات" },
-            { value: "linkedin", label: "من LinkedIn", count: liWaiting || undefined },
+            { value: "articles", label: t("المقالات", "Articles") },
+            { value: "linkedin", label: t("من LinkedIn", "From LinkedIn"), count: liWaiting || undefined },
           ]}
         />
       </div>
@@ -873,55 +971,74 @@ export default function ArticlesSection({
       {keptDraft && (
         <div className="adm-callout" style={{ cursor: "default", flexWrap: "wrap" }}>
           <p>
-            مقال جديد لم يُحفظ بعد: «{keptDraft.draft.titleAr.trim() || "بلا عنوان"}»، آخر كتابة
-            فيه {relativeTime(keptDraft.at)}.
+            {t(
+              `مقال جديد لم يُحفظ بعد: «${keptDraft.draft.titleAr.trim() || "بلا عنوان"}»، آخر كتابة فيه ${relativeTime(keptDraft.at)}.`,
+              `A new article that was never saved: “${keptDraft.draft.titleAr.trim() || "Untitled"}”, last edited ${relativeTime(keptDraft.at)}.`
+            )}
           </p>
           <button type="button" className="btn btn-gold" onClick={() => void openNew()}>
-            أكملي المقال
+            {t("أكملي المقال", "Continue the article")}
           </button>
         </div>
       )}
 
+      {/* Each number stays with its own words when the line wraps. */}
       <p className="adm-note adm-steps">
-        <b>١</b> اكتبي المقال واحفظيه · <b>٢</b> اجعلي حالته «منشور» · <b>٣</b> اضغطي «نشر على
-        الموقع» في أعلى الصفحة ليظهر للزوّار على{" "}
-        <span dir="ltr">raheeqkanjo.com/blog</span>
+        <span>
+          <b>1</b> {t("اكتبي المقال واحفظيه", "Write the article and save it")}
+        </span>
+        <span>
+          <b>2</b> {t("اجعلي حالته «منشور»", "Set its status to “Published”")}
+        </span>
+        <span>
+          <b>3</b>{" "}
+          {t(
+            "اضغطي «نشر على الموقع» في أعلى الصفحة ليظهر للزوّار على",
+            "Press “Publish to site” at the top of the page so visitors see it at"
+          )}{" "}
+          <span dir="ltr">raheeqkanjo.com/blog</span>
+        </span>
       </p>
 
       <Toolbar
         search={search}
         onSearch={setSearch}
-        placeholder="بحث بالعنوان أو الرابط…"
+        placeholder={t("بحث بالعنوان أو الرابط…", "Search by title or link…")}
       >
         <Segmented<StatusFilter>
           value={status}
           onChange={setStatus}
-          ariaLabel="تصفية المقالات بالحالة"
+          ariaLabel={t("تصفية المقالات بالحالة", "Filter articles by status")}
           options={[
-            { value: "all", label: "الكل" },
-            { value: "published", label: "منشورة" },
-            { value: "draft", label: "مسودات" },
-            { value: "scheduled", label: "مجدولة" },
+            { value: "all", label: t("الكل", "All") },
+            { value: "published", label: t("منشورة", "Published") },
+            { value: "draft", label: t("مسودات", "Drafts") },
+            { value: "scheduled", label: t("مجدولة", "Scheduled") },
           ]}
         />
         {/* Here and not only under «من LinkedIn»: pasting makes a draft in this
             very list, so it belongs beside it. The queue is for the archive. */}
         <button className="btn btn-ghost" onClick={() => setPasteOpen(true)}>
-          ألصقي من LinkedIn
+          {t("ألصقي من LinkedIn", "Paste from LinkedIn")}
         </button>
       </Toolbar>
 
       {selected.length > 0 && (
         <div className="adm-bulkbar">
-          <span>{selected.length} مقال محدَّد</span>
+          <span>
+            {t(
+              `${selected.length} مقال محدَّد`,
+              `${enCount(selected.length, "article", "articles")} selected`
+            )}
+          </span>
           <button className="adm-link" onClick={() => void bulkSetStatus("published")}>
-            نشر
+            {t("نشر", "Publish")}
           </button>
           <button className="adm-link" onClick={() => void bulkSetStatus("draft")}>
-            تحويل إلى مسودة
+            {t("تحويل إلى مسودة", "Switch to draft")}
           </button>
           <button className="adm-link adm-danger" onClick={() => void bulkRemove()}>
-            حذف
+            {t("حذف", "Delete")}
           </button>
           <button
             className="adm-link"
@@ -930,21 +1047,26 @@ export default function ArticlesSection({
               setSelected(allOnPageSelected ? [] : items.map((i) => i.id))
             }
           >
-            {allOnPageSelected ? "إلغاء التحديد" : "تحديد كل الصفحة"}
+            {allOnPageSelected
+              ? t("إلغاء التحديد", "Clear selection")
+              : t("تحديد كل الصفحة", "Select all on this page")}
           </button>
         </div>
       )}
 
       {loading ? (
-        <Loading label="جارٍ تحميل المقالات…" />
+        <Loading label={t("جارٍ تحميل المقالات…", "Loading articles…")} />
       ) : listError ? (
         <LoadError message={listError} onRetry={() => setRefreshNonce((n) => n + 1)} />
       ) : items.length === 0 ? (
         query || status !== "all" ? (
           <EmptyState
-            title="لا مقال يطابق البحث"
-            body="جرّبي كلمة أخرى، أو أعيدي التصفية إلى «الكل» لرؤية كل ما كتبتِه."
-            actionLabel="عرض كل المقالات"
+            title={t("لا مقال يطابق البحث", "No article matches your search")}
+            body={t(
+              "جرّبي كلمة أخرى، أو أعيدي التصفية إلى «الكل» لرؤية كل ما كتبتِه.",
+              "Try another word, or set the filter back to “All” to see everything you have written."
+            )}
+            actionLabel={t("عرض كل المقالات", "Show all articles")}
             onAction={() => {
               setSearch("");
               setStatus("all");
@@ -953,123 +1075,173 @@ export default function ArticlesSection({
         ) : (
           pendingImport.length ? (
             <EmptyState
-              title={`${pendingImport.length} مقالات منشورة على موقعك لم تصل إلى اللوحة بعد`}
-              body="كُتبت قبل هذه اللوحة، فهي ما زالت ملفات على المستودع وتظهر للزوار كالمعتاد. استوردِيها مرة واحدة لتصبح قابلة للتحرير من هنا."
-              actionLabel={importing ? "جارٍ الاستيراد…" : "استوردي المقالات"}
+              title={t(
+                `${pendingImport.length} مقالات منشورة على موقعك لم تصل إلى اللوحة بعد`,
+                pendingImport.length === 1
+                  ? "1 published article on your site is not in the dashboard yet"
+                  : `${pendingImport.length} published articles on your site are not in the dashboard yet`
+              )}
+              body={t(
+                "كُتبت قبل هذه اللوحة، فهي ما زالت ملفات على المستودع وتظهر للزوار كالمعتاد. استوردِيها مرة واحدة لتصبح قابلة للتحرير من هنا.",
+                "They were written before this dashboard, so they are still files in the repository and visitors see them as usual. Import them once to edit them from here."
+              )}
+              actionLabel={importing ? t("جارٍ الاستيراد…", "Importing…") : t("استوردي المقالات", "Import the articles")}
               onAction={importing ? () => {} : runImport}
             />
           ) : (
             <EmptyState
-              title="لا توجد مقالات بعد"
+              title={t("لا توجد مقالات بعد", "No articles yet")}
               body={
                 importProblem
-                  ? `هنا تعيش مقالات مدوّنتك. تعذّر التحقق من وجود مقالات قديمة على المستودع (${importProblem})`
-                  : "هنا تعيش مقالات مدوّنتك: تكتبينها، تجدولينها، وتنشرينها على الموقع. ابدئي بأول مقال."
+                  ? t(
+                      `هنا تعيش مقالات مدوّنتك. تعذّر التحقق من وجود مقالات قديمة على المستودع (${importProblem})`,
+                      `Your blog’s articles live here. Could not check the repository for older articles (${importProblem})`
+                    )
+                  : t(
+                      "هنا تعيش مقالات مدوّنتك: تكتبينها، تجدولينها، وتنشرينها على الموقع. ابدئي بأول مقال.",
+                      "Your blog’s articles live here: you write them, schedule them and publish them to the site. Start with your first article."
+                    )
               }
-              actionLabel="مقال جديد"
+              actionLabel={t("مقال جديد", "New article")}
               onAction={() => void openNew()}
             />
           )
         )
       ) : (
-        <div className="adm-list">
-          {items.map((row) => {
-            const isSelected = selected.includes(row.id);
-            const scheduled = row.status !== "published" && !!row.scheduledAt;
-            /* Until the publish state arrives, «منشور» is all that is known. */
-            const waitingForPublish =
-              row.status === "published" && publishState !== null && !isLive(row.status, row.publishedAt);
-            const chip = scheduled
-              ? { cls: "scheduled", label: "مجدول" }
-              : waitingForPublish
-                ? { cls: "draft", label: "جاهز للنشر" }
-                : row.status === "published"
-                  ? { cls: "published", label: "منشور" }
-                  : { cls: "draft", label: "مسودة" };
-            const when = scheduled
-              ? `يُنشر ${formatDate(row.scheduledAt)}`
-              : row.status === "published"
-                ? `نُشر ${formatDate(row.publishedAt)}`
-                : `آخر تعديل ${relativeTime(row.updatedAt)}`;
+        <div className="adm-table-wrap">
+          <table className="adm-table">
+            <thead>
+              <tr>
+                <th scope="col" className="adm-td-check">
+                  <span className="adm-sr">{t("تحديد", "Select")}</span>
+                </th>
+                <th scope="col">{t("العنوان", "Title")}</th>
+                <th scope="col">{t("الحالة", "Status")}</th>
+                <th scope="col">{t("التاريخ", "Date")}</th>
+                <th scope="col">{t("مدة القراءة", "Reading time")}</th>
+                <th scope="col">{t("التصنيف", "Category")}</th>
+                <th scope="col" className="adm-td-actions">
+                  <span className="adm-sr">{t("إجراءات", "Actions")}</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {items.map((row) => {
+                const isSelected = selected.includes(row.id);
+                const scheduled = row.status !== "published" && !!row.scheduledAt;
+                /* Until the publish state arrives, «منشور» is all that is known. */
+                const waitingForPublish =
+                  row.status === "published" && (typeof row.onSite === "boolean" || publishState !== null) && !isLive(row);
+                const chip = scheduled
+                  ? { cls: "scheduled", label: t("مجدول", "Scheduled") }
+                  : waitingForPublish
+                    ? { cls: "draft", label: t("جاهز للنشر", "Ready to publish") }
+                    : row.status === "published"
+                      ? { cls: "published", label: t("منشور", "Published") }
+                      : { cls: "draft", label: t("مسودة", "Draft") };
+                const when = scheduled
+                  ? t(`يُنشر ${formatDate(row.scheduledAt)}`, `Publishes ${formatDate(row.scheduledAt)}`)
+                  : row.status === "published"
+                    ? t(`نُشر ${formatDate(row.publishedAt)}`, `Published ${formatDate(row.publishedAt)}`)
+                    : t(`آخر تعديل ${relativeTime(row.updatedAt)}`, `Edited ${relativeTime(row.updatedAt)}`);
 
-            return (
-              <div className={`adm-item ${isSelected ? "selected" : ""}`} key={row.id}>
-                <input
-                  type="checkbox"
-                  className="adm-checkbox"
-                  checked={isSelected}
-                  aria-label={`تحديد ${row.titleAr}`}
-                  onChange={(e) => {
-                    // Read the box now: the updater below runs during a later
-                    // render, when the DOM node may already say something else.
-                    const on = e.target.checked;
-                    setSelected((prev) =>
-                      on ? [...prev, row.id] : prev.filter((id) => id !== row.id)
-                    );
-                  }}
-                />
-                <div className="adm-item-main">
-                  <button
-                    type="button"
-                    className="adm-item-open adm-item-title"
-                    disabled={busyId === row.id}
-                    onClick={() => void openArticle(row.id)}
-                  >
-                    {row.titleAr}
-                  </button>
-                  <p className="adm-item-sub" dir="ltr">
-                    /blog/{row.slug}/
-                  </p>
-                  <div className="adm-item-meta">
-                    <span className={`adm-chip ${chip.cls}`}>{chip.label}</span>
-                    {row.fromLinkedIn && <span className="adm-chip">من LinkedIn</span>}
-                    <span>{when}</span>
-                    <span>{minutesLabel(row.readingMinutes ?? 1)} قراءة</span>
-                    {row.category && <span>{row.category}</span>}
-                  </div>
-                </div>
-                <div className="adm-item-actions">
-                  <Toggle
-                    checked={row.status === "published"}
-                    disabled={busyId === row.id}
-                    label={
-                      row.status === "published"
-                        ? `إعادة «${row.titleAr}» إلى المسودات`
-                        : `جعل «${row.titleAr}» منشورًا`
-                    }
-                    onChange={() => void toggleRowStatus(row)}
-                  />
-                  <button
-                    type="button"
-                    className="adm-link"
-                    disabled={busyId === row.id}
-                    onClick={() => void openArticle(row.id)}
-                    aria-label={`تحرير «${row.titleAr}»`}
-                  >
-                    تحرير
-                  </button>
-                  <button
-                    type="button"
-                    className="adm-link"
-                    disabled={busyId === row.id}
-                    onClick={() => void duplicateRow(row)}
-                    aria-label={`نسخ «${row.titleAr}»`}
-                  >
-                    نسخ
-                  </button>
-                  <button
-                    type="button"
-                    className="adm-link adm-danger"
-                    disabled={busyId === row.id}
-                    onClick={() => void deleteRow(row)}
-                    aria-label={`حذف «${row.titleAr}»`}
-                  >
-                    حذف
-                  </button>
-                </div>
-              </div>
-            );
-          })}
+                return (
+                  <tr className={isSelected ? "selected" : undefined} key={row.id}>
+                    <td className="adm-td-check">
+                      <input
+                        type="checkbox"
+                        className="adm-checkbox"
+                        checked={isSelected}
+                        aria-label={t(`تحديد ${row.titleAr}`, `Select ${row.titleAr}`)}
+                        onChange={(e) => {
+                          // Read the box now: the updater below runs during a later
+                          // render, when the DOM node may already say something else.
+                          const on = e.target.checked;
+                          setSelected((prev) =>
+                            on ? [...prev, row.id] : prev.filter((id) => id !== row.id)
+                          );
+                        }}
+                      />
+                    </td>
+                    <td className="adm-td-main">
+                      <button
+                        type="button"
+                        className="adm-item-open adm-item-title"
+                        disabled={busyId === row.id}
+                        onClick={() => void openArticle(row.id)}
+                      >
+                        {/* Her words keep their own direction inside an English row. */}
+                        <bdi>{row.titleAr}</bdi>
+                      </button>
+                      <span className="adm-td-sub" dir="ltr">
+                        /blog/{row.slug}/
+                      </span>
+                    </td>
+                    <td>
+                      <span className={`adm-chip ${chip.cls}`}>{chip.label}</span>
+                      {row.fromLinkedIn && (
+                        <>
+                          {" "}
+                          <span className="adm-chip">{t("من LinkedIn", "From LinkedIn")}</span>
+                        </>
+                      )}
+                    </td>
+                    <td className="adm-td-muted">{when}</td>
+                    <td className="adm-td-muted" data-label={t("مدة القراءة", "Reading time")}>
+                      {minutesLabel(row.readingMinutes ?? 1)}
+                    </td>
+                    <td
+                      className="adm-td-muted"
+                      data-label={row.category ? t("التصنيف", "Category") : undefined}
+                    >
+                      {row.category && <bdi>{row.category}</bdi>}
+                    </td>
+                    <td className="adm-td-actions">
+                      <div className="adm-td-actions-in">
+                        <Toggle
+                          checked={row.status === "published"}
+                          disabled={busyId === row.id}
+                          label={
+                            row.status === "published"
+                              ? t(`إعادة «${row.titleAr}» إلى المسودات`, `Move “${row.titleAr}” back to drafts`)
+                              : t(`جعل «${row.titleAr}» منشورًا`, `Mark “${row.titleAr}” as published`)
+                          }
+                          onChange={() => void toggleRowStatus(row)}
+                        />
+                        <button
+                          type="button"
+                          className="adm-link"
+                          disabled={busyId === row.id}
+                          onClick={() => void openArticle(row.id)}
+                          aria-label={t(`تحرير «${row.titleAr}»`, `Edit “${row.titleAr}”`)}
+                        >
+                          {t("تحرير", "Edit")}
+                        </button>
+                        <button
+                          type="button"
+                          className="adm-link"
+                          disabled={busyId === row.id}
+                          onClick={() => void duplicateRow(row)}
+                          aria-label={t(`نسخ «${row.titleAr}»`, `Duplicate “${row.titleAr}”`)}
+                        >
+                          {t("نسخ", "Duplicate")}
+                        </button>
+                        <button
+                          type="button"
+                          className="adm-link adm-danger"
+                          disabled={busyId === row.id}
+                          onClick={() => void deleteRow(row)}
+                          aria-label={t(`حذف «${row.titleAr}»`, `Delete “${row.titleAr}”`)}
+                        >
+                          {t("حذف", "Delete")}
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
         </div>
       )}
 
@@ -1096,11 +1268,14 @@ export default function ArticlesSection({
         open={editorOpen}
         onClose={() => void closeEditor()}
         width={880}
-        title={editingExisting ? "تحرير المقال" : "مقال جديد"}
+        title={editingExisting ? t("تحرير المقال", "Edit article") : t("مقال جديد", "New article")}
         subtitle={
           editingExisting
-            ? "يُحفظ تلقائيًا كل نصف دقيقة أثناء الكتابة."
-            : "يُحفظ في هذا المتصفح أثناء الكتابة، وفي اللوحة عند الضغط على «حفظ»."
+            ? t("يُحفظ تلقائيًا كل نصف دقيقة أثناء الكتابة.", "Saves itself every 30 seconds while you write.")
+            : t(
+                "يُحفظ في هذا المتصفح أثناء الكتابة، وفي اللوحة عند الضغط على «حفظ».",
+                "Kept in this browser while you write, and in the dashboard when you press “Save”."
+              )
         }
         footer={
           <>
@@ -1109,29 +1284,33 @@ export default function ArticlesSection({
               disabled={saving || editorLoading || !draft}
               onClick={() => void saveAndClose()}
             >
-              {saving ? "جارٍ الحفظ…" : "حفظ"}
+              {saving ? t("جارٍ الحفظ…", "Saving…") : t("حفظ", "Save")}
             </button>
             <button className="btn btn-ghost" disabled={!draft} onClick={onPreview}>
-              {canOpenPublic ? "فتحه على الموقع" : showPreview ? "إخفاء المعاينة" : "معاينة"}
+              {canOpenPublic
+                ? t("فتحه على الموقع", "Open on the site")
+                : showPreview
+                  ? t("إخفاء المعاينة", "Hide preview")
+                  : t("معاينة", "Preview")}
             </button>
             <button className="adm-link" onClick={() => void closeEditor()}>
-              إلغاء
+              {t("إلغاء", "Cancel")}
             </button>
             <span
               className={`adm-saved ${!dirty && savedLabel ? "on" : ""}`}
               style={{ marginInlineStart: "auto" }}
             >
-              {dirty ? "تعديلات لم تُحفظ بعد" : savedLabel}
+              {dirty ? t("تعديلات لم تُحفظ بعد", "Unsaved changes") : savedLabel}
             </span>
           </>
         }
       >
         {editorLoading || !draft ? (
-          <Loading label="جارٍ فتح المقال…" />
+          <Loading label={t("جارٍ فتح المقال…", "Opening the article…")} />
         ) : (
           <>
             <BilingualField
-              label="العنوان"
+              label={t("العنوان", "Title")}
               required
               error={errors.titleAr}
               valueAr={draft.titleAr}
@@ -1142,11 +1321,11 @@ export default function ArticlesSection({
                 )
               }
               onEn={(v) => patch({ titleEn: v })}
-              placeholder="عنوان المقال كما يظهر على الموقع"
+              placeholder={t("عنوان المقال كما يظهر على الموقع", "The article’s title as it appears on the site")}
             />
 
             <Field
-              label="الرابط"
+              label={t("الرابط", "Link")}
               required
               error={errors.slug}
               hint={`${SITE_URL}/blog/${draft.slug || "…"}/`}
@@ -1163,53 +1342,68 @@ export default function ArticlesSection({
               />
             </Field>
             {slugState.kind === "checking" && (
-              <small className="adm-field-hint">جارٍ التحقق من الرابط…</small>
+              <small className="adm-field-hint">{t("جارٍ التحقق من الرابط…", "Checking the link…")}</small>
             )}
             {slugState.kind === "free" && (
               <small className="adm-field-hint">
-                <b className="adm-ok">الرابط متاح ✓</b>
+                <b className="adm-ok">{t("الرابط متاح ✓", "Link available ✓")}</b>
               </small>
             )}
             {slugState.kind === "taken" && (
               <p className="adm-err" role="alert">
                 {slugState.reason === "format"
-                  ? "الرابط يقبل حروفًا لاتينية صغيرة وأرقامًا وشرطات فقط."
-                  : "هذا الرابط مستخدم في مقال آخر."}
+                  ? t(
+                      "الرابط يقبل حروفًا لاتينية صغيرة وأرقامًا وشرطات فقط.",
+                      "The link takes lowercase Latin letters, numbers and hyphens only."
+                    )
+                  : t("هذا الرابط مستخدم في مقال آخر.", "Another article already uses this link.")}
               </p>
             )}
 
             <BilingualField
-              label="المقتطف"
+              label={t("المقتطف", "Excerpt")}
               multiline
               rows={3}
               valueAr={draft.excerptAr}
               valueEn={draft.excerptEn}
               onAr={(v) => patch({ excerptAr: v })}
               onEn={(v) => patch({ excerptEn: v })}
-              hint="سطران يظهران تحت العنوان في قائمة المدوّنة وفي نتائج البحث."
+              hint={t(
+                "سطران يظهران تحت العنوان في قائمة المدوّنة وفي نتائج البحث.",
+                "Two lines shown under the title in the blog list and in search results."
+              )}
             />
 
             <ImageField
-              label="صورة الغلاف"
+              label={t("صورة الغلاف", "Cover image")}
               value={draft.coverImage}
               onChange={(url) => patch({ coverImage: url })}
               onError={(m) => toast(m, "bad")}
-              hint="تظهر أعلى المقال وفي بطاقات المشاركة على الشبكات."
+              hint={t(
+                "تظهر أعلى المقال وفي بطاقات المشاركة على الشبكات.",
+                "Shown at the top of the article and on social media share cards."
+              )}
             />
 
             <div className="adm-grid-2">
-              <Field label="التصنيف" hint="تصنيف واحد قصير، مثل: التوظيف.">
+              <Field
+                label={t("التصنيف", "Category")}
+                hint={t("تصنيف واحد قصير، مثل: التوظيف.", "One short category, for example: التوظيف (hiring).")}
+              >
                 <input
                   dir="rtl"
                   value={draft.category}
                   onChange={(e) => patch({ category: e.target.value })}
                 />
               </Field>
-              <Field label="الوسوم" hint="افصلي بينها بفاصلة — حتى ٢٠ وسمًا.">
+              <Field
+                label={t("الوسوم", "Tags")}
+                hint={t("افصلي بينها بفاصلة — حتى 20 وسمًا.", "Separate them with commas — up to 20 tags.")}
+              >
                 <input
                   dir="rtl"
                   value={draft.tags}
-                  placeholder="سيرة ذاتية، مقابلات، لينكدإن"
+                  placeholder={t("سيرة ذاتية، مقابلات، لينكدإن", "CV, interviews, LinkedIn")}
                   onChange={(e) => patch({ tags: e.target.value })}
                 />
               </Field>
@@ -1217,8 +1411,11 @@ export default function ArticlesSection({
 
             <Field
               as="div"
-              label="المقال"
-              hint={`${words} كلمة · ${minutesLabel(readingMinutes(words))} قراءة تقريبًا`}
+              label={t("المقال", "Article")}
+              hint={t(
+                `${words} كلمة · ${minutesLabel(readingMinutes(words))} قراءة تقريبًا`,
+                `${enCount(words, "word", "words")} · about ${readingMinutes(words)} min read`
+              )}
             >
               {/* Remounted per article: the editor decides once, on the text it
                   was handed, whether it can draw this post at all. */}
@@ -1226,7 +1423,7 @@ export default function ArticlesSection({
                 key={draft.id ?? "new"}
                 value={draft.bodyAr}
                 onChange={(md) => patch({ bodyAr: md })}
-                ariaLabel="نص المقال"
+                ariaLabel={t("نص المقال", "Article text")}
               />
             </Field>
 
@@ -1241,10 +1438,13 @@ export default function ArticlesSection({
 
             <div className="adm-grid-2">
               <Field
-                label="الحالة"
+                label={t("الحالة", "Status")}
                 hint={
                   draft.status === "published" && !canOpenPublic
-                    ? "«منشور» يعني أنه جاهز. يظهر للزوّار بعد الضغط على «نشر على الموقع» في الأعلى."
+                    ? t(
+                        "«منشور» يعني أنه جاهز. يظهر للزوّار بعد الضغط على «نشر على الموقع» في الأعلى.",
+                        "“Published” means it is ready. Visitors see it after you press “Publish to site” at the top."
+                      )
                     : undefined
                 }
               >
@@ -1254,13 +1454,16 @@ export default function ArticlesSection({
                     patch({ status: e.target.value === "published" ? "published" : "draft" })
                   }
                 >
-                  <option value="draft">مسودة</option>
-                  <option value="published">منشور</option>
+                  <option value="draft">{t("مسودة", "Draft")}</option>
+                  <option value="published">{t("منشور", "Published")}</option>
                 </select>
               </Field>
               <Field
-                label="جدولة النشر"
-                hint="المقال المجدول ينشر نفسه في هذا الموعد دون تدخّل منك؛ اتركيه فارغًا إن لم ترغبي في الجدولة."
+                label={t("جدولة النشر", "Schedule publishing")}
+                hint={t(
+                  "المقال المجدول ينشر نفسه في هذا الموعد دون تدخّل منك؛ اتركيه فارغًا إن لم ترغبي في الجدولة.",
+                  "A scheduled article publishes itself at this time without you doing anything. Leave it empty if you do not want to schedule it."
+                )}
               >
                 <input
                   type="datetime-local"

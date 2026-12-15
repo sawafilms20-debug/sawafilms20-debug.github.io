@@ -111,7 +111,13 @@
     var visibleMs = 0;
     var shownAt = 0;
     var maxScroll = 0;
-    var sentLeave = true;
+    /* One id per page view. Every time the page is hidden (another tab, the
+       phone's home screen, closing it) the running totals go out under this
+       id, and the server keeps one row per id with the latest totals. Sending
+       only on the first hide cut a read short at the first look at WhatsApp. */
+    var pv = "";
+    var sentSecs = -1;
+    var sentScroll = -1;
 
     function scrollPct() {
       var d = document.documentElement;
@@ -153,7 +159,9 @@
       visibleMs = 0;
       shownAt = document.visibilityState === "visible" ? Date.now() : 0;
       maxScroll = scrollPct();
-      sentLeave = false;
+      pv = Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
+      sentSecs = -1;
+      sentScroll = -1;
       send(
         {
           type: "pageview",
@@ -168,18 +176,22 @@
     }
 
     function leave() {
-      if (sentLeave) return;
-      sentLeave = true;
+      if (!pv) return;
       if (shownAt) {
         visibleMs += Date.now() - shownAt;
         shownAt = 0;
       }
+      var secs = Math.round(visibleMs / 1000);
+      var scroll = Math.max(0, Math.min(100, maxScroll));
+      if (secs === sentSecs && scroll === sentScroll) return; // nothing new
+      sentSecs = secs;
+      sentScroll = scroll;
       send(
         {
           type: "leave",
           path: location.pathname,
-          duration: Math.round(visibleMs / 1000),
-          data: { scroll: Math.max(0, Math.min(100, maxScroll)) },
+          duration: secs,
+          data: { scroll: scroll, pv: pv },
         },
         pageSid
       );
@@ -205,7 +217,7 @@
     });
     document.addEventListener("visibilitychange", function () {
       if (document.visibilityState === "hidden") leave();
-      else if (!sentLeave && !shownAt) shownAt = Date.now();
+      else if (pv && !shownAt) shownAt = Date.now();
     });
     window.addEventListener("pagehide", leave);
     // Back/forward cache: the page comes back without reloading the script.

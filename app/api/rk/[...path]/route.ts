@@ -7,6 +7,7 @@ import { hasDb, migrate } from "@/lib/db";
 import { clientIp, corsHeaders, originOk } from "@/lib/net";
 import { rateLimit, rateLimitReset } from "@/lib/rateLimit";
 import { recordError } from "@/lib/errorLog";
+import { langFromHeader, tr, translateOut, withLang } from "@/lib/i18nServer";
 
 /* The single entry point for the dashboard.
    POST /api/rk/<router>/<procedure> with a JSON body.
@@ -31,7 +32,16 @@ export async function OPTIONS(req: NextRequest) {
   });
 }
 
+/* The dashboard says which language it is showing; every message built
+   while this request runs (and any known one built before it) answers in it. */
 export async function POST(
+  req: NextRequest,
+  route: { params: Promise<{ path: string[] }> }
+) {
+  return withLang(langFromHeader(req.headers.get("x-rk-lang")), () => handle(req, route));
+}
+
+async function handle(
   req: NextRequest,
   { params }: { params: Promise<{ path: string[] }> }
 ) {
@@ -42,7 +52,7 @@ export async function POST(
   // operator's cookie riding along.
   if (!originOk(req)) {
     return NextResponse.json(
-      { error: { code: "BAD_ORIGIN", message: "طلب من مصدر غير مسموح." } },
+      { error: { code: "BAD_ORIGIN", message: tr("طلب من مصدر غير مسموح.", "Request from an origin that is not allowed.") } },
       { status: 403, headers: cors }
     );
   }
@@ -51,7 +61,7 @@ export async function POST(
   const [routerName, procedureName, ...rest] = path || [];
   if (!routerName || !procedureName || rest.length) {
     return NextResponse.json(
-      { error: { code: "NOT_FOUND", message: "إجراء غير معروف." } },
+      { error: { code: "NOT_FOUND", message: tr("إجراء غير معروف.", "Unknown action.") } },
       { status: 404, headers: cors }
     );
   }
@@ -60,7 +70,7 @@ export async function POST(
   const procedure = router?.[procedureName];
   if (!procedure) {
     return NextResponse.json(
-      { error: { code: "NOT_FOUND", message: "إجراء غير معروف." } },
+      { error: { code: "NOT_FOUND", message: tr("إجراء غير معروف.", "Unknown action.") } },
       { status: 404, headers: cors }
     );
   }
@@ -82,7 +92,7 @@ export async function POST(
       const anon = rateLimit(`anon:${ip}`, ANON_CALLS_PER_10_MIN, 10 * 60 * 1000);
       if (!anon.ok) {
         return NextResponse.json(
-          { error: { code: "TOO_MANY", message: "محاولات كثيرة. حاولي بعد قليل." } },
+          { error: { code: "TOO_MANY", message: tr("محاولات كثيرة. حاولي بعد قليل.", "Too many attempts. Try again in a moment.") } },
           { status: 429, headers: { ...cors, "Retry-After": String(anon.retryAfterSec) } }
         );
       }
@@ -95,7 +105,7 @@ export async function POST(
       const verdict = rateLimit(key, procedure.rateLimit.max, procedure.rateLimit.windowMs);
       if (!verdict.ok) {
         return NextResponse.json(
-          { error: { code: "TOO_MANY", message: "محاولات كثيرة. حاولي بعد قليل." } },
+          { error: { code: "TOO_MANY", message: tr("محاولات كثيرة. حاولي بعد قليل.", "Too many attempts. Try again in a moment.") } },
           {
             status: 429,
             headers: { ...cors, "Retry-After": String(verdict.retryAfterSec) },
@@ -107,17 +117,17 @@ export async function POST(
     // Check the declared length BEFORE reading. Reading first and measuring
     // afterwards means the process has already buffered whatever was sent.
     const declared = Number(req.headers.get("content-length") || 0);
-    if (declared > MAX_BODY_BYTES) throw errors.badRequest("الطلب كبير جدًا.");
+    if (declared > MAX_BODY_BYTES) throw errors.badRequest(tr("الطلب كبير جدًا.", "The request is too large."));
 
     let body: unknown = undefined;
     const text = await req.text();
     if (text) {
       // A chunked request has no content-length, so measure again.
-      if (text.length > MAX_BODY_BYTES) throw errors.badRequest("الطلب كبير جدًا.");
+      if (text.length > MAX_BODY_BYTES) throw errors.badRequest(tr("الطلب كبير جدًا.", "The request is too large."));
       try {
         body = JSON.parse(text);
       } catch {
-        throw errors.badRequest("صيغة الطلب غير صحيحة.");
+        throw errors.badRequest(tr("صيغة الطلب غير صحيحة.", "The request is not valid JSON."));
       }
     }
 
@@ -138,10 +148,7 @@ export async function POST(
     return res;
   } catch (e) {
     if (e instanceof ZodError) {
-      const first = e.issues[0];
-      const message = first?.message && !/^Invalid|Required/.test(first.message)
-        ? first.message
-        : `تحققي من الحقل: ${first?.path?.join(".") || "?"}`;
+      const message = validationMessage(e.issues[0]);
       return NextResponse.json(
         { error: { code: "VALIDATION", message, issues: e.issues } },
         { status: 400, headers: cors }
@@ -149,11 +156,11 @@ export async function POST(
     }
     if (e instanceof RpcError) {
       return NextResponse.json(
-        { error: { code: e.code, message: e.message } },
+        { error: { code: e.code, message: translateOut(e.message) } },
         { status: e.status, headers: cors }
       );
     }
-    const message = e instanceof Error ? e.message : "خطأ غير متوقع";
+    const message = e instanceof Error ? e.message : tr("خطأ غير متوقع", "Unexpected error");
     await recordError(message, e instanceof Error ? e.stack : undefined, `${routerName}.${procedureName}`);
 
     // A signed-in operator gets the real message — she is the one who has to
@@ -164,10 +171,47 @@ export async function POST(
       {
         error: {
           code: "SERVER_ERROR",
-          message: signedIn ? message : "حدث خطأ غير متوقع.",
+          message: signedIn ? translateOut(message) : tr("حدث خطأ غير متوقع.", "Something went wrong."),
         },
       },
       { status: 500, headers: cors }
     );
   }
+}
+
+/* A failed input check, worded for the dashboard in its language.
+
+   Messages written for the dashboard (they are Arabic, or made with tr())
+   pass through, translated if the screen is English. Zod's own defaults are
+   English developer text ("Too big: expected string to have <=255
+   characters"), so the common ones are reworded here and the rest fall back
+   to naming the field. */
+type Issue = ZodError["issues"][number];
+function validationMessage(issue: Issue | undefined): string {
+  const field = issue?.path?.join(".") || "?";
+  const fallback = () => tr(`تحققي من الحقل: ${field}`, `Check the field: ${field}`);
+  if (!issue) return fallback();
+  if (/[\u0600-\u06FF]/.test(issue.message)) return translateOut(issue.message);
+  const i = issue as Issue & { maximum?: number | bigint; minimum?: number | bigint; origin?: string; format?: string };
+  const max = i.maximum != null ? String(i.maximum) : "";
+  const min = i.minimum != null ? String(i.minimum) : "";
+  if (i.code === "too_big" && i.origin === "string" && max) {
+    return tr(`الحقل «${field}» أطول من المسموح: ${max} حرفًا كحد أقصى.`, `“${field}” is too long: ${max} characters at most.`);
+  }
+  if (i.code === "too_small" && i.origin === "string" && min === "1") {
+    return tr(`الحقل «${field}» مطلوب.`, `“${field}” is required.`);
+  }
+  if (i.code === "too_small" && i.origin === "string" && min) {
+    return tr(`الحقل «${field}» أقصر من المسموح: ${min} أحرف على الأقل.`, `“${field}” is too short: at least ${min} characters.`);
+  }
+  if (i.code === "too_big" && i.origin === "array" && max) {
+    return tr(`عناصر «${field}» أكثر من المسموح: ${max} كحد أقصى.`, `Too many items in “${field}”: ${max} at most.`);
+  }
+  if (i.code === "invalid_format" && i.format === "email") {
+    return tr(`البريد في الحقل «${field}» غير صالح.`, `“${field}” is not a valid email address.`);
+  }
+  if (i.code === "invalid_format" && i.format === "url") {
+    return tr(`الرابط في الحقل «${field}» غير صالح.`, `“${field}” is not a valid link.`);
+  }
+  return fallback();
 }

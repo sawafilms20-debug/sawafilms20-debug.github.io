@@ -2,6 +2,7 @@ import { z } from "zod";
 import matter from "gray-matter";
 import { adminProcedure, errors, type Router } from "../core";
 import { dbq, one } from "@/lib/db";
+import { tr } from "@/lib/i18nServer";
 import { publish, runPublish } from "@/lib/publish";
 import { getPublishState } from "@/lib/publishState";
 import { listDir, readRepoFile } from "@/lib/github";
@@ -36,7 +37,12 @@ export const publishRouter: Router = {
     input: z.object({}).optional(),
     handler: async (_input, ctx) => {
       if (!process.env.GITHUB_TOKEN) {
-        throw errors.badRequest("GITHUB_TOKEN غير مضبوط على الخادم، فلا يمكن النشر.");
+        throw errors.badRequest(
+          tr(
+            "GITHUB_TOKEN غير مضبوط على الخادم، فلا يمكن النشر.",
+            "GITHUB_TOKEN is not set on the server, so the site cannot be published."
+          )
+        );
       }
       return runPublish({ auto: false, byUser: ctx.admin.id });
     },
@@ -54,7 +60,11 @@ export const publishRouter: Router = {
     handler: async () => {
       const token = process.env.GITHUB_TOKEN;
       if (!token) {
-        return { slugs: [] as string[], canImport: false, problem: "GITHUB_TOKEN غير مضبوط." };
+        return {
+          slugs: [] as string[],
+          canImport: false,
+          problem: tr("GITHUB_TOKEN غير مضبوط.", "GITHUB_TOKEN is not set."),
+        };
       }
 
       /* listDir throws on anything but a missing directory, which is right for
@@ -71,7 +81,10 @@ export const publishRouter: Router = {
         return {
           slugs: [] as string[],
           canImport: false,
-          problem: e instanceof Error ? e.message : "تعذّر الوصول إلى المستودع.",
+          problem:
+            e instanceof Error
+              ? e.message
+              : tr("تعذّر الوصول إلى المستودع.", "Could not reach the repository."),
         };
       }
       const slugs = files.map((f) => f.name.replace(/\.md$/, ""));

@@ -1,7 +1,8 @@
 import { z } from "zod";
 import { adminProcedure, errors, type Router } from "../core";
 import { dbq, one } from "@/lib/db";
-import { PAGES, findEntry, findPage, sectionLabel } from "@/lib/pageRegistry";
+import { PAGES, findEntry, findPage, sectionLabel, sectionLabelEn } from "@/lib/pageRegistry";
+import { tr } from "@/lib/i18nServer";
 import { SITE_SETTING_KEYS } from "./settings";
 
 /* The mechanism behind "الصفحات": every string on the public site, offered for
@@ -23,7 +24,7 @@ async function upsertOne(input: z.infer<typeof upsertInput>) {
   const spec = findEntry(input.pageKey, input.sectionKey, input.contentKey);
   // Only keys the site actually reads. An editor that accepts anything shows a
   // success message for edits that can never appear anywhere.
-  if (!spec) throw errors.badRequest("هذا الحقل غير معروف على الموقع.");
+  if (!spec) throw errors.badRequest(tr("هذا الحقل غير معروف على الموقع.", "The site has no such field."));
 
   const ar = input.valueAr?.trim() ?? "";
   const en = input.valueEn?.trim() ?? "";
@@ -60,7 +61,9 @@ async function upsertOne(input: z.infer<typeof upsertInput>) {
 }
 
 export const pageContentRouter: Router = {
-  /** The page list for the sidebar of the editor, with an override count each. */
+  /** The page list for the sidebar of the editor, with an override count each.
+   *  Names go out in both languages (label / labelEn, and labelAr / labelEn on
+   *  fields) so the dashboard can switch language without a refetch. */
   pages: adminProcedure({
     input: z.object({}).optional(),
     handler: async () => {
@@ -72,6 +75,7 @@ export const pageContentRouter: Router = {
         items: PAGES.filter((p) => p.entries.length > 0).map((p) => ({
           key: p.key,
           label: p.label,
+          labelEn: p.labelEn,
           route: p.route,
           fields: p.entries.length,
           edited: byKey.get(p.key) || 0,
@@ -84,7 +88,7 @@ export const pageContentRouter: Router = {
     input: z.object({ pageKey: z.string().max(100) }),
     handler: async ({ pageKey }) => {
       const page = findPage(pageKey);
-      if (!page) throw errors.notFound("صفحة غير معروفة.");
+      if (!page) throw errors.notFound(tr("صفحة غير معروفة.", "Unknown page."));
       const rows = await dbq<{
         sectionKey: string;
         contentKey: string;
@@ -101,12 +105,18 @@ export const pageContentRouter: Router = {
       const sections: {
         sectionKey: string;
         label: string;
+        labelEn: string;
         fields: Array<Record<string, unknown>>;
       }[] = [];
       for (const e of page.entries) {
         let group = sections.find((s) => s.sectionKey === e.sectionKey);
         if (!group) {
-          group = { sectionKey: e.sectionKey, label: sectionLabel(e.sectionKey), fields: [] };
+          group = {
+            sectionKey: e.sectionKey,
+            label: sectionLabel(e.sectionKey),
+            labelEn: sectionLabelEn(e.sectionKey),
+            fields: [],
+          };
           sections.push(group);
         }
         const row = byKey.get(`${e.sectionKey}.${e.contentKey}`);
@@ -118,7 +128,10 @@ export const pageContentRouter: Router = {
           overridden: !!row,
         });
       }
-      return { page: { key: page.key, label: page.label, route: page.route }, sections };
+      return {
+        page: { key: page.key, label: page.label, labelEn: page.labelEn, route: page.route },
+        sections,
+      };
     },
   }),
 
@@ -144,7 +157,7 @@ export const pageContentRouter: Router = {
   reset: adminProcedure({
     input: z.object({ pageKey: z.string().max(100) }),
     handler: async ({ pageKey }) => {
-      if (!findPage(pageKey)) throw errors.notFound("صفحة غير معروفة.");
+      if (!findPage(pageKey)) throw errors.notFound(tr("صفحة غير معروفة.", "Unknown page."));
       const rows = await dbq(
         `DELETE FROM page_content WHERE "pageKey" = $1 RETURNING id`,
         [pageKey]

@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import AdminApp from "./AdminApp";
+import AdminRoot from "./AdminRoot";
 
 export const metadata: Metadata = {
   title: "لوحة التحكم — رحيق كنجو",
@@ -7,5 +7,5 @@ export const metadata: Metadata = {
 };
 
 export default function AdminPage() {
-  return <AdminApp />;
+  return <AdminRoot />;
 }

@@ -5,6 +5,7 @@ import { originOk, corsHeaders } from "@/lib/net";
 import { rateLimit } from "@/lib/rateLimit";
 import { ALLOWED_MIME, MAX_UPLOAD_BYTES, mediaUrl, safeStorageKey, sniffMime } from "@/lib/media";
 import { imageSize } from "@/lib/imageSize";
+import { langFromHeader, tr, withLang } from "@/lib/i18nServer";
 
 /* Multipart upload. Separate from the RPC endpoint because that one speaks
    JSON; everything else about it — auth, origin check, rate limit — is the
@@ -17,39 +18,50 @@ export async function OPTIONS(req: NextRequest) {
   return new NextResponse(null, { status: 204, headers: corsHeaders(req.headers.get("origin")) });
 }
 
+/* The dashboard sends `x-rk-lang` with uploads as it does with every RPC
+   call, so a refused file is explained in the language on its screen. */
 export async function POST(req: NextRequest) {
+  return withLang(langFromHeader(req.headers.get("x-rk-lang")), () => handle(req));
+}
+
+async function handle(req: NextRequest) {
   const cors = corsHeaders(req.headers.get("origin"));
   if (!originOk(req)) {
-    return NextResponse.json({ error: "طلب من مصدر غير مسموح." }, { status: 403, headers: cors });
+    return NextResponse.json({ error: tr("طلب من مصدر غير مسموح.", "Request from an origin that is not allowed.") }, { status: 403, headers: cors });
   }
   if (!hasDb()) {
-    return NextResponse.json({ error: "قاعدة البيانات غير متصلة." }, { status: 503, headers: cors });
+    return NextResponse.json({ error: tr("قاعدة البيانات غير متصلة.", "The database is not connected.") }, { status: 503, headers: cors });
   }
   await migrate();
 
   const admin = await adminFromToken(req.cookies.get(COOKIE_NAME)?.value);
   if (!admin) {
-    return NextResponse.json({ error: "غير مصرّح." }, { status: 401, headers: cors });
+    return NextResponse.json({ error: tr("غير مصرّح.", "Not authorized.") }, { status: 401, headers: cors });
   }
   const limited = rateLimit(`upload:u${admin.id}`, 60, 10 * 60 * 1000);
   if (!limited.ok) {
-    return NextResponse.json({ error: "رفع كثير. حاولي بعد قليل." }, { status: 429, headers: cors });
+    return NextResponse.json({ error: tr("رفع كثير. حاولي بعد قليل.", "Too many uploads. Try again in a moment.") }, { status: 429, headers: cors });
   }
 
   let form: FormData;
   try {
     form = await req.formData();
   } catch {
-    return NextResponse.json({ error: "لم يصل الملف." }, { status: 400, headers: cors });
+    return NextResponse.json({ error: tr("لم يصل الملف.", "The file did not arrive.") }, { status: 400, headers: cors });
   }
 
   const file = form.get("file");
   if (!(file instanceof File)) {
-    return NextResponse.json({ error: "لم يصل الملف." }, { status: 400, headers: cors });
+    return NextResponse.json({ error: tr("لم يصل الملف.", "The file did not arrive.") }, { status: 400, headers: cors });
   }
   if (file.size > MAX_UPLOAD_BYTES) {
     return NextResponse.json(
-      { error: `الحجم الأقصى ${Math.round(MAX_UPLOAD_BYTES / 1024 / 1024)} ميغابايت.` },
+      {
+        error: tr(
+          `الحجم الأقصى ${Math.round(MAX_UPLOAD_BYTES / 1024 / 1024)} ميغابايت.`,
+          `The maximum size is ${Math.round(MAX_UPLOAD_BYTES / 1024 / 1024)} MB.`
+        ),
+      },
       { status: 413, headers: cors }
     );
   }
@@ -57,7 +69,7 @@ export async function POST(req: NextRequest) {
   const mime = file.type;
   if (!ALLOWED_MIME[mime]) {
     return NextResponse.json(
-      { error: "نوع الملف غير مسموح. الصور وملفات PDF فقط." },
+      { error: tr("نوع الملف غير مسموح. الصور وملفات PDF فقط.", "This file type is not allowed. Images and PDF files only.") },
       { status: 415, headers: cors }
     );
   }
@@ -70,7 +82,12 @@ export async function POST(req: NextRequest) {
   const actual = sniffMime(buf);
   if (!actual || actual !== mime) {
     return NextResponse.json(
-      { error: "محتوى الملف لا يطابق نوعه. الصور وملفات PDF فقط." },
+      {
+        error: tr(
+          "محتوى الملف لا يطابق نوعه. الصور وملفات PDF فقط.",
+          "The file's content does not match its type. Images and PDF files only."
+        ),
+      },
       { status: 415, headers: cors }
     );
   }

@@ -193,6 +193,26 @@ export async function POST(req: Request) {
       typeof b.duration === "number" && Number.isFinite(b.duration)
         ? Math.max(0, Math.min(Math.round(b.duration), 86400))
         : null;
+    const data = safeEventData(b.data);
+    /* track.js sends a page view's running totals each time the page is
+       hidden, under one id per view. Keep one row per view with the latest
+       totals, so time on page and read-through count each view once. Copies
+       of track.js without the id still insert one row, as before. */
+    const raw = b.data && typeof b.data === "object" ? (b.data as Record<string, unknown>) : null;
+    const pv = type === "leave" && typeof raw?.pv === "string" ? clip(raw.pv, 40) : "";
+    if (pv) {
+      const updated = await q<{ id: number }>(
+        `UPDATE events
+            SET duration = GREATEST(COALESCE(duration, 0), COALESCE($4::int, 0)),
+                event_data = $5::jsonb,
+                ts = now()
+          WHERE visitor_id = $1 AND ts > now() - interval '12 hours'
+            AND type = 'leave' AND session_id = $2 AND event_data->>'pv' = $3
+          RETURNING id`,
+        [vid, sid, pv, duration, data]
+      );
+      if (updated.length) return new NextResponse(null, { status: 204, headers });
+    }
     await q(
       `INSERT INTO events
         (session_id, visitor_id, type, path, referrer_host, device, browser, os, country, city, event_name, utm_source, utm_medium, utm_campaign, duration, event_data)
@@ -213,7 +233,7 @@ export async function POST(req: Request) {
         clip(b.utm_medium, 80),
         clip(b.utm_campaign, 80),
         duration,
-        safeEventData(b.data),
+        data,
       ]
     );
   } catch {

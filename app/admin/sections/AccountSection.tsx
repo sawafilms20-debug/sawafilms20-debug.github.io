@@ -3,7 +3,8 @@
 import { useEffect, useState } from "react";
 import { rpc, RpcError } from "../rpc";
 import type { SectionProps } from "../types";
-import { Dialog, Field, Loading } from "../ui";
+import { Dialog, Field, Loading, Segmented } from "../ui";
+import { setLang, t, useLang, type Lang } from "../i18n";
 
 /* The operator's own credentials: password and two-factor.
 
@@ -13,6 +14,7 @@ import { Dialog, Field, Loading } from "../ui";
    and nobody should need permission for. */
 
 export default function AccountSection({ toast }: SectionProps) {
+  const lang = useLang();
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
   const [again, setAgain] = useState("");
@@ -34,7 +36,15 @@ export default function AccountSection({ toast }: SectionProps) {
       })
       .catch((e: unknown) => {
         if (cancelled) return;
-        toast(e instanceof RpcError ? e.message : "تعذّر قراءة حالة التحقق بخطوتين.", "bad");
+        toast(
+          e instanceof RpcError
+            ? e.message
+            : t(
+                "تعذّر قراءة حالة التحقق بخطوتين.",
+                "Could not read the two-step verification status."
+              ),
+          "bad"
+        );
         setTwoFactor(false);
       });
     return () => {
@@ -44,22 +54,33 @@ export default function AccountSection({ toast }: SectionProps) {
 
   const changePassword = async () => {
     if (next.length < 8) {
-      toast("كلمة المرور الجديدة يجب ألّا تقلّ عن 8 أحرف.", "bad");
+      toast(
+        t("كلمة المرور الجديدة يجب ألّا تقلّ عن 8 أحرف.", "The new password must be at least 8 characters."),
+        "bad"
+      );
       return;
     }
     if (next !== again) {
-      toast("الكلمتان غير متطابقتين.", "bad");
+      toast(t("الكلمتان غير متطابقتين.", "The two passwords do not match."), "bad");
       return;
     }
     setSavingPw(true);
     try {
       await rpc.auth.changePassword<{ ok: boolean }>({ current, next });
-      toast("تم تغيير كلمة المرور — وسُجّل الخروج من الأجهزة الأخرى ✓");
+      toast(
+        t(
+          "تم تغيير كلمة المرور — وسُجّل الخروج من الأجهزة الأخرى ✓",
+          "Password changed — your other devices have been signed out ✓"
+        )
+      );
       setCurrent("");
       setNext("");
       setAgain("");
     } catch (e) {
-      toast(e instanceof RpcError ? e.message : "تعذّر تغيير كلمة المرور.", "bad");
+      toast(
+        e instanceof RpcError ? e.message : t("تعذّر تغيير كلمة المرور.", "Could not change the password."),
+        "bad"
+      );
     } finally {
       setSavingPw(false);
     }
@@ -72,7 +93,7 @@ export default function AccountSection({ toast }: SectionProps) {
       setCode("");
       setSetup(r);
     } catch (e) {
-      toast(e instanceof RpcError ? e.message : "تعذّر بدء التفعيل.", "bad");
+      toast(e instanceof RpcError ? e.message : t("تعذّر بدء التفعيل.", "Could not start the setup."), "bad");
     } finally {
       setBusy2fa(false);
     }
@@ -83,11 +104,16 @@ export default function AccountSection({ toast }: SectionProps) {
     setBusy2fa(true);
     try {
       await rpc.auth.twoFactorEnable<{ ok: boolean }>({ secret: setup.secret, code: code.trim() });
-      toast("تم تفعيل التحقق بخطوتين ✓");
+      toast(t("تم تفعيل التحقق بخطوتين ✓", "Two-step verification is on ✓"));
       setSetup(null);
       setTwoFactor(true);
     } catch (e) {
-      toast(e instanceof RpcError ? e.message : "تعذّر تفعيل التحقق بخطوتين.", "bad");
+      toast(
+        e instanceof RpcError
+          ? e.message
+          : t("تعذّر تفعيل التحقق بخطوتين.", "Could not turn on two-step verification."),
+        "bad"
+      );
     } finally {
       setBusy2fa(false);
     }
@@ -97,31 +123,66 @@ export default function AccountSection({ toast }: SectionProps) {
     setBusy2fa(true);
     try {
       await rpc.auth.twoFactorDisable<{ ok: boolean }>({ password: disablePw });
-      toast("تم تعطيل التحقق بخطوتين ✓");
+      toast(t("تم تعطيل التحقق بخطوتين ✓", "Two-step verification is off ✓"));
       setDisableOpen(false);
       setDisablePw("");
       setTwoFactor(false);
     } catch (e) {
-      toast(e instanceof RpcError ? e.message : "تعذّر تعطيل التحقق بخطوتين.", "bad");
+      toast(
+        e instanceof RpcError
+          ? e.message
+          : t("تعذّر تعطيل التحقق بخطوتين.", "Could not turn off two-step verification."),
+        "bad"
+      );
     } finally {
       setBusy2fa(false);
     }
   };
 
   return (
+    <>
+    {/* The same switch as the top bar's, where someone looking for it in
+        their account settings would expect it. */}
     <section className="adm-panel">
       <div className="adm-panel-head">
-        <h2>أمان حسابك</h2>
-        <p className="adm-panel-title">هذا القسم يخصّ حسابك أنتِ وحدك</p>
+        <h2>{t("لغة اللوحة", "Dashboard language")}</h2>
+        <p className="adm-panel-title">{t("على هذا الجهاز", "On this device")}</p>
+      </div>
+      <p className="adm-muted" style={{ margin: "0 0 14px", fontSize: 13.5 }}>
+        {t(
+          "تغيّر لغة لوحة التحكم وحدها؛ الموقع نفسه يبقى بالعربية.",
+          "Changes the dashboard only; the site itself stays in Arabic."
+        )}
+      </p>
+      <Segmented<Lang>
+        value={lang}
+        options={[
+          { value: "ar", label: "العربية" },
+          { value: "en", label: "English" },
+        ]}
+        onChange={setLang}
+        ariaLabel={t("لغة اللوحة", "Dashboard language")}
+      />
+    </section>
+
+    <section className="adm-panel">
+      <div className="adm-panel-head">
+        <h2>{t("أمان حسابك", "Account security")}</h2>
+        <p className="adm-panel-title">
+          {t("هذا القسم يخصّ حسابك أنتِ وحدك", "This section is about your own account only")}
+        </p>
       </div>
 
       <div className="adm-grid-2">
         <div>
-          <h3 className="adm-panel-title">تغيير كلمة المرور</h3>
+          <h3 className="adm-panel-title">{t("تغيير كلمة المرور", "Change password")}</h3>
           <p className="adm-muted" style={{ margin: "6px 0 14px", fontSize: 13.5 }}>
-            بعد التغيير يُسجَّل الخروج من كل الأجهزة الأخرى، ويبقى هذا الجهاز وحده مفتوحًا.
+            {t(
+              "بعد التغيير يُسجَّل الخروج من كل الأجهزة الأخرى، ويبقى هذا الجهاز وحده مفتوحًا.",
+              "After the change, every other device is signed out and only this one stays signed in."
+            )}
           </p>
-          <Field label="كلمة المرور الحالية" required>
+          <Field label={t("كلمة المرور الحالية", "Current password")} required>
             <input
               type="password"
               dir="ltr"
@@ -130,7 +191,11 @@ export default function AccountSection({ toast }: SectionProps) {
               onChange={(e) => setCurrent(e.target.value)}
             />
           </Field>
-          <Field label="كلمة المرور الجديدة" required hint="8 أحرف على الأقل.">
+          <Field
+            label={t("كلمة المرور الجديدة", "New password")}
+            required
+            hint={t("8 أحرف على الأقل.", "At least 8 characters.")}
+          >
             <input
               type="password"
               dir="ltr"
@@ -139,7 +204,7 @@ export default function AccountSection({ toast }: SectionProps) {
               onChange={(e) => setNext(e.target.value)}
             />
           </Field>
-          <Field label="تأكيد كلمة المرور الجديدة" required>
+          <Field label={t("تأكيد كلمة المرور الجديدة", "Confirm new password")} required>
             <input
               type="password"
               dir="ltr"
@@ -153,34 +218,42 @@ export default function AccountSection({ toast }: SectionProps) {
             onClick={changePassword}
             disabled={savingPw || !current || !next}
           >
-            {savingPw ? "جارٍ التغيير…" : "غيّري كلمة المرور"}
+            {savingPw ? t("جارٍ التغيير…", "Changing…") : t("غيّري كلمة المرور", "Change password")}
           </button>
         </div>
 
         <div>
-          <h3 className="adm-panel-title">التحقق بخطوتين</h3>
+          <h3 className="adm-panel-title">{t("التحقق بخطوتين", "Two-step verification")}</h3>
           <p className="adm-muted" style={{ margin: "6px 0 14px", fontSize: 13.5 }}>
-            رمز من تطبيق مصادقة على جوّالك، يُطلب بعد كلمة المرور عند كل دخول.
+            {t(
+              "رمز من تطبيق مصادقة على جوّالك، يُطلب بعد كلمة المرور عند كل دخول.",
+              "A code from an authenticator app on your phone, asked for after your password every time you sign in."
+            )}
           </p>
 
           {twoFactor === null ? (
-            <Loading label="جارٍ قراءة الحالة…" />
+            <Loading label={t("جارٍ قراءة الحالة…", "Checking status…")} />
           ) : twoFactor ? (
             <>
               <p className="adm-ok" style={{ marginBottom: 12 }}>
-                التحقق بخطوتين مُفعَّل على حسابك.
+                {t("التحقق بخطوتين مُفعَّل على حسابك.", "Two-step verification is on for your account.")}
               </p>
               <button className="btn btn-ghost" onClick={() => setDisableOpen(true)}>
-                تعطيل التحقق بخطوتين
+                {t("تعطيل التحقق بخطوتين", "Turn off two-step verification")}
               </button>
             </>
           ) : (
             <>
               <p className="adm-muted" style={{ marginBottom: 12, fontSize: 13.5 }}>
-                غير مُفعَّل. تفعيله يعني أن كلمة المرور وحدها لا تكفي لدخول أحد إلى لوحتك.
+                {t(
+                  "غير مُفعَّل. تفعيله يعني أن كلمة المرور وحدها لا تكفي لدخول أحد إلى لوحتك.",
+                  "Off. Turning it on means a password alone is not enough for anyone to get into your dashboard."
+                )}
               </p>
               <button className="btn btn-gold" onClick={startSetup} disabled={busy2fa}>
-                {busy2fa ? "لحظة…" : "تفعيل التحقق بخطوتين"}
+                {busy2fa
+                  ? t("لحظة…", "One moment…")
+                  : t("تفعيل التحقق بخطوتين", "Turn on two-step verification")}
               </button>
             </>
           )}
@@ -190,8 +263,11 @@ export default function AccountSection({ toast }: SectionProps) {
       <Dialog
         open={!!setup}
         onClose={() => setSetup(null)}
-        title="تفعيل التحقق بخطوتين"
-        subtitle="أضيفي المفتاح إلى تطبيق المصادقة، ثم أكّدي بالرمز الذي يعرضه."
+        title={t("تفعيل التحقق بخطوتين", "Turn on two-step verification")}
+        subtitle={t(
+          "أضيفي المفتاح إلى تطبيق المصادقة، ثم أكّدي بالرمز الذي يعرضه.",
+          "Add the key to your authenticator app, then confirm with the code it shows."
+        )}
         width={560}
         footer={
           <>
@@ -200,41 +276,52 @@ export default function AccountSection({ toast }: SectionProps) {
               onClick={confirmSetup}
               disabled={busy2fa || code.trim().length < 6}
             >
-              {busy2fa ? "جارٍ التأكيد…" : "تأكيد وتفعيل"}
+              {busy2fa ? t("جارٍ التأكيد…", "Confirming…") : t("تأكيد وتفعيل", "Confirm and turn on")}
             </button>
             <button className="adm-link" onClick={() => setSetup(null)}>
-              إلغاء
+              {t("إلغاء", "Cancel")}
             </button>
           </>
         }
       >
         <p className="adm-note">
-          افتحي تطبيق مصادقة على جوّالك (Google Authenticator أو Microsoft Authenticator أو ما
-          يشبههما)، واختاري «إضافة حساب» ثم «إدخال المفتاح يدويًا»، وانسخي المفتاح التالي كما هو.
-          لا يظهر هنا رمز QR، فالإدخال اليدوي يؤدّي الغرض نفسه.
+          {t(
+            "افتحي تطبيق مصادقة على جوّالك (Google Authenticator أو Microsoft Authenticator أو ما يشبههما)، واختاري «إضافة حساب» ثم «إدخال المفتاح يدويًا»، وانسخي المفتاح التالي كما هو. لا يظهر هنا رمز QR، فالإدخال اليدوي يؤدّي الغرض نفسه.",
+            "Open an authenticator app on your phone (Google Authenticator, Microsoft Authenticator or similar), choose “Add account”, then “Enter key manually”, and copy the key below exactly as it is. There is no QR code here; entering the key by hand does the same job."
+          )}
         </p>
 
         <div className="adm-field">
-          <span className="adm-field-label">المفتاح</span>
+          <span className="adm-field-label">{t("المفتاح", "Key")}</span>
           <code className="adm-code" style={{ display: "block" }}>
             {setup?.secret}
           </code>
           <small className="adm-field-hint">
-            احتفظي به في مكان آمن حتى ينتهي التفعيل. لن يُعرض مرة أخرى.
+            {t(
+              "احتفظي به في مكان آمن حتى ينتهي التفعيل. لن يُعرض مرة أخرى.",
+              "Keep it somewhere safe until the setup is finished. It will not be shown again."
+            )}
           </small>
         </div>
 
         <div className="adm-field">
-          <span className="adm-field-label">رابط الإعداد (otpauth)</span>
+          <span className="adm-field-label">{t("رابط الإعداد (otpauth)", "Setup link (otpauth)")}</span>
           <code className="adm-code" style={{ display: "block" }}>
             {setup?.otpauth}
           </code>
           <small className="adm-field-hint">
-            بعض التطبيقات تقبل لصق هذا الرابط مباشرة بدل المفتاح.
+            {t(
+              "بعض التطبيقات تقبل لصق هذا الرابط مباشرة بدل المفتاح.",
+              "Some apps accept this link pasted in directly instead of the key."
+            )}
           </small>
         </div>
 
-        <Field label="الرمز المكوّن من ستة أرقام" required hint="الرمز الذي يعرضه التطبيق الآن.">
+        <Field
+          label={t("الرمز المكوّن من ستة أرقام", "Six-digit code")}
+          required
+          hint={t("الرمز الذي يعرضه التطبيق الآن.", "The code the app is showing now.")}
+        >
           <input
             dir="ltr"
             inputMode="numeric"
@@ -249,23 +336,26 @@ export default function AccountSection({ toast }: SectionProps) {
       <Dialog
         open={disableOpen}
         onClose={() => setDisableOpen(false)}
-        title="تعطيل التحقق بخطوتين"
+        title={t("تعطيل التحقق بخطوتين", "Turn off two-step verification")}
         width={460}
         footer={
           <>
             <button className="btn btn-danger" onClick={disable} disabled={busy2fa || !disablePw}>
-              {busy2fa ? "جارٍ التعطيل…" : "عطّلي التحقق"}
+              {busy2fa ? t("جارٍ التعطيل…", "Turning off…") : t("عطّلي التحقق", "Turn off verification")}
             </button>
             <button className="adm-link" onClick={() => setDisableOpen(false)}>
-              إلغاء
+              {t("إلغاء", "Cancel")}
             </button>
           </>
         }
       >
         <p className="adm-note">
-          بعد التعطيل تكفي كلمة المرور وحدها لدخول لوحتك. أكّدي بكلمة مرورك الحالية.
+          {t(
+            "بعد التعطيل تكفي كلمة المرور وحدها لدخول لوحتك. أكّدي بكلمة مرورك الحالية.",
+            "Once it is off, your password alone is enough to get into your dashboard. Confirm with your current password."
+          )}
         </p>
-        <Field label="كلمة المرور الحالية" required>
+        <Field label={t("كلمة المرور الحالية", "Current password")} required>
           <input
             type="password"
             dir="ltr"
@@ -276,5 +366,6 @@ export default function AccountSection({ toast }: SectionProps) {
         </Field>
       </Dialog>
     </section>
+    </>
   );
 }

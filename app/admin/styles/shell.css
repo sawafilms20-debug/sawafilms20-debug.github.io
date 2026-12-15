@@ -42,9 +42,6 @@
   .adm-app.drawer-open .adm-side{visibility:visible;transition:transform .2s ease-out}
   .adm-side{overscroll-behavior:contain}
 }
-@media(max-width:420px){
-  .sh-hide-xs{display:none}
-}
 
 /* ---------- quick search ---------- */
 
@@ -90,3 +87,130 @@
 /* Session ran out with unsaved edits: the sign-in form sits in a dialog over
    the screen it keeps, so it drops the card chrome of the full sign-in page. */
 .sh-login-inline{border:none;padding:0;max-width:none;background:none;border-radius:0}
+
+/* ---------- direction ----------
+   Icons that point somewhere are drawn for one direction and mirrored for the
+   other. html and .adm-app always carry the same dir, so either selector is
+   safe inside dialogs that render outside the app box. */
+html[dir="ltr"] .adm-dir-rtl,html[dir="rtl"] .adm-dir-ltr{transform:scaleX(-1)}
+
+/* The site layout's skip link speaks Arabic only; the dashboard draws its own. */
+body:has(.adm-app) > .skip-link{display:none}
+.adm-main:focus{outline:none}
+
+/* ---------- top bar ----------
+   Global things live here (find, language, publish, account); things that
+   belong to one screen live in that screen's header below it. */
+.sh-top{
+  position:sticky;top:0;z-index:30;display:flex;align-items:center;gap:10px;
+  min-height:64px;padding:10px clamp(14px,3vw,32px);
+  background:rgba(255,253,248,.94);border-bottom:1px solid var(--line);
+  -webkit-backdrop-filter:saturate(1.1) blur(8px);backdrop-filter:saturate(1.1) blur(8px);
+}
+.sh-burger{display:none;width:40px;height:40px;flex:0 0 40px}
+.sh-burger svg{width:19px;height:19px}
+
+.sh-search{
+  display:flex;align-items:center;gap:10px;flex:0 1 380px;min-width:0;height:40px;padding:0 12px;
+  border:1px solid var(--line);border-radius:12px;background:var(--ivory);color:var(--muted);
+  font:inherit;font-size:14px;cursor:pointer;text-align:start;
+  transition:border-color .15s ease-out,background-color .15s ease-out;
+}
+.sh-search:hover{border-color:var(--gold-soft);background:var(--paper)}
+.sh-search svg{width:16px;height:16px;flex:0 0 16px}
+.sh-search-text{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sh-search kbd{
+  font:inherit;font-size:11.5px;color:var(--muted);background:var(--paper);border:1px solid var(--line);
+  border-radius:6px;padding:1px 7px;direction:ltr;flex:0 0 auto;
+}
+
+.sh-top-end{margin-inline-start:auto;display:flex;align-items:center;gap:8px;min-width:0}
+
+.sh-lang{
+  display:inline-flex;align-items:center;gap:7px;height:40px;padding:0 12px;border-radius:12px;
+  border:1px solid var(--line);background:var(--paper);color:var(--ink);font:inherit;font-size:13.5px;
+  font-weight:700;cursor:pointer;white-space:nowrap;transition:background-color .15s ease-out,border-color .15s ease-out;
+}
+.sh-lang:hover{background:var(--sand);border-color:var(--gold-soft)}
+.sh-lang svg{width:16px;height:16px;color:var(--gold-deep)}
+.sh-lang-short{display:none}
+
+.sh-top .sh-publish{height:40px;padding-block:0;white-space:nowrap}
+.sh-publish-text{display:inline-flex;align-items:center;gap:0}
+.sh-publish-count{
+  display:none;min-width:20px;height:20px;padding:0 6px;margin-inline-start:7px;border-radius:999px;
+  background:var(--gold-action);color:#fffdf8;font-size:11.5px;font-weight:800;align-items:center;
+  justify-content:center;font-variant-numeric:tabular-nums;
+}
+.sh-show-sm{display:none}
+
+.sh-user{position:relative}
+.sh-user-btn{
+  display:inline-flex;align-items:center;gap:8px;height:40px;padding:0 6px;padding-inline-end:10px;
+  border:1px solid transparent;border-radius:12px;background:none;color:var(--espresso);font:inherit;
+  font-size:13.5px;font-weight:700;cursor:pointer;transition:background-color .15s ease-out,border-color .15s ease-out;
+}
+.sh-user-btn:hover,.sh-user-btn[aria-expanded="true"]{background:var(--sand);border-color:var(--line)}
+.sh-avatar{
+  width:30px;height:30px;flex:0 0 30px;border-radius:999px;display:inline-flex;align-items:center;justify-content:center;
+  background:linear-gradient(135deg,var(--gold-action),var(--gold-text));color:#fffdf8;
+  font-family:var(--font-messiri),serif;font-size:15px;font-weight:700;line-height:1;
+}
+.sh-user-name{max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sh-caret{width:14px;height:14px;color:var(--muted)}
+.sh-menu{
+  position:absolute;top:calc(100% + 8px);inset-inline-end:0;z-index:60;min-width:240px;
+  background:var(--paper);border:1px solid var(--line);border-radius:14px;padding:6px;
+  box-shadow:0 18px 40px rgba(43,38,34,.16);animation:adm-rise .16s ease-out;
+}
+.sh-menu-head{display:flex;flex-direction:column;gap:2px;padding:10px 12px 12px;border-bottom:1px solid var(--line);margin-bottom:6px}
+.sh-menu-head b{font-size:14.5px;color:var(--espresso)}
+.sh-menu-head small{font-size:12.5px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sh-menu-role{
+  align-self:flex-start;margin-top:6px;font-size:11.5px;font-weight:700;color:var(--gold-text);
+  background:var(--sand);border-radius:8px;padding:2px 8px;
+}
+.sh-menu-item{
+  display:flex;align-items:center;gap:10px;width:100%;min-height:40px;padding:8px 12px;border:none;border-radius:10px;
+  background:none;color:var(--ink);font:inherit;font-size:14px;font-weight:600;text-align:start;
+  text-decoration:none;cursor:pointer;
+}
+.sh-menu-item svg{width:16px;height:16px;color:var(--muted)}
+.sh-menu-item:hover,.sh-menu-item:focus-visible{background:var(--sand);color:var(--espresso)}
+.sh-menu-item:focus-visible{outline:2px solid var(--gold-text);outline-offset:-2px}
+.sh-menu-sep{height:1px;background:var(--line);margin:6px 4px}
+
+/* ---------- screen header ---------- */
+.sh-crumb{margin:0 0 4px;font-size:12.5px;font-weight:700;color:var(--gold-text)}
+.adm-main-head{align-items:flex-end}
+
+/* ---------- sign-in ---------- */
+.sh-login-top{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.sh-lang-login{height:36px}
+
+/* ---------- narrow screens ---------- */
+@media(max-width:1100px){
+  .sh-user-name{display:none}
+  .sh-user-btn{padding-inline-end:6px}
+}
+@media(max-width:900px){
+  .sh-search{flex-basis:220px}
+}
+@media(max-width:768px){
+  .sh-top{gap:6px;min-height:58px;padding:8px 12px}
+  .sh-burger{display:inline-flex}
+  .sh-search{flex:0 0 40px;width:40px;padding:0;justify-content:center;background:var(--paper)}
+  .sh-search-text,.sh-search kbd{display:none}
+  .sh-lang{padding:0 10px}
+  .sh-lang-long{display:none}
+  .sh-lang-short{display:inline}
+  .sh-caret{display:none}
+  .sh-user-btn{padding:0 4px}
+}
+@media(max-width:560px){
+  .sh-hide-sm{display:none}
+  .sh-show-sm{display:inline}
+  .sh-publish-count{display:inline-flex}
+  .sh-top .sh-publish{padding-inline:12px}
+  .sh-top .sh-publish .sh-dot{display:none}
+}

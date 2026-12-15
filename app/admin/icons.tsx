@@ -154,8 +154,9 @@ export const IconDrag = (p: P) => (
   </Svg>
 );
 
+/* Drawn for Arabic (next points left); .adm-dir-rtl mirrors it in English. */
 export const IconChevron = ({ dir = "next", className }: P & { dir?: "next" | "prev" }) => (
-  <Svg className={className}>
+  <Svg className={`adm-dir-rtl ${className ?? ""}`}>
     <path d={dir === "next" ? "m15 18-6-6 6-6" : "m9 18 6-6-6-6"} />
   </Svg>
 );
@@ -183,8 +184,9 @@ export const IconPublish = (p: P) => (
   </Svg>
 );
 
+/* Drawn left-to-right; .adm-dir-ltr mirrors it in Arabic. */
 export const IconLogout = (p: P) => (
-  <Svg {...p}>
+  <Svg className={`adm-dir-ltr ${p.className ?? ""}`}>
     <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
     <path d="m16 17 5-5-5-5M21 12H9" />
   </Svg>
@@ -264,8 +266,29 @@ export const IconRefresh = (p: P) => (
 );
 
 export const IconReply = (p: P) => (
-  <Svg {...p}>
+  <Svg className={`adm-dir-ltr ${p.className ?? ""}`}>
     <path d="M9 17 4 12l5-5" />
     <path d="M4 12h10a6 6 0 0 1 6 6v2" />
+  </Svg>
+);
+
+export const IconGlobe = (p: P) => (
+  <Svg {...p}>
+    <circle cx="12" cy="12" r="9" />
+    <path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" />
+  </Svg>
+);
+
+/* Drawn left-to-right; .adm-dir-ltr mirrors it in Arabic. */
+export const IconExternal = (p: P) => (
+  <Svg className={`adm-dir-ltr ${p.className ?? ""}`}>
+    <path d="M14 4h6v6M20 4l-9 9" />
+    <path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />
+  </Svg>
+);
+
+export const IconCaret = (p: P) => (
+  <Svg {...p}>
+    <path d="m6 9 6 6 6-6" />
   </Svg>
 );

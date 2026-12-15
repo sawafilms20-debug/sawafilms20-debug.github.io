@@ -259,16 +259,24 @@ function wrapOne(el: HTMLElement): HTMLElement {
 /* Markdown the visual editor cannot represent. Opening one of these in it and
    saving would quietly delete the construct, so the editor stays in text mode
    instead and says so. Everything the three existing posts use — headings,
-   bullets, numbers, bold — is absent from this list on purpose. */
-const UNSUPPORTED: { re: RegExp; what: string }[] = [
-  { re: /^```/m, what: "كتلة شيفرة" },
-  { re: /^ {0,3}\|.*\|/m, what: "جدول" },
-  { re: /!\[[^\]]*\]\([^)]*\)/, what: "صورة داخل النص" },
-  { re: /<\/?[a-zA-Z][^>]*>/, what: "وسم HTML" },
-  { re: /^ {0,3}(\*\s*){3,}$|^ {0,3}(-\s*){3,}$|^ {0,3}(_\s*){3,}$/m, what: "خط فاصل" },
+   bullets, numbers, bold — is absent from this list on purpose.
+
+   Each name comes in both languages; the editor picks one when it draws the
+   note, so the note follows a language switch. */
+export type UnsupportedConstruct = { ar: string; en: string };
+
+const UNSUPPORTED: { re: RegExp; what: UnsupportedConstruct }[] = [
+  { re: /^```/m, what: { ar: "كتلة شيفرة", en: "a code block" } },
+  { re: /^ {0,3}\|.*\|/m, what: { ar: "جدول", en: "a table" } },
+  { re: /!\[[^\]]*\]\([^)]*\)/, what: { ar: "صورة داخل النص", en: "an image inside the text" } },
+  { re: /<\/?[a-zA-Z][^>]*>/, what: { ar: "وسم HTML", en: "an HTML tag" } },
+  {
+    re: /^ {0,3}(\*\s*){3,}$|^ {0,3}(-\s*){3,}$|^ {0,3}(_\s*){3,}$/m,
+    what: { ar: "خط فاصل", en: "a divider line" },
+  },
 ];
 
-export function unsupportedMarkdown(src: string): string | null {
+export function unsupportedMarkdown(src: string): UnsupportedConstruct | null {
   for (const u of UNSUPPORTED) if (u.re.test(src)) return u.what;
   return null;
 }

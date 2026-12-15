@@ -16,7 +16,7 @@ import {
   useDraft,
   useUnsavedChanges,
 } from "../ui";
-import { IconPlus } from "../icons";
+import { t, useLang } from "../i18n";
 
 /* The «كيف أعمل؟» sequence. Order is the whole point of this screen, so the
    list is a drag list and nothing else — no search, no filter, no paging. */
@@ -51,7 +51,8 @@ const BLANK: Draft = {
 
 const two = (n: number) => String(n).padStart(2, "0");
 
-export default function ProcessStepsSection({ toast, confirm, newNonce }: SectionProps) {
+export default function ProcessStepsSection({ toast, confirm, newNonce, onCountsChanged }: SectionProps) {
+  useLang(); // redraw in the other language when it is switched
   const [items, setItems] = useState<Step[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -83,7 +84,11 @@ export default function ProcessStepsSection({ toast, confirm, newNonce }: Sectio
         setError("");
       })
       .catch((e) => {
-        if (!cancelled) setError(e instanceof RpcError ? e.message : "تعذّر تحميل خطوات العمل.");
+        if (!cancelled) {
+          setError(
+            e instanceof RpcError ? e.message : t("تعذّر تحميل خطوات العمل.", "Could not load the process steps.")
+          );
+        }
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -96,7 +101,7 @@ export default function ProcessStepsSection({ toast, confirm, newNonce }: Sectio
   /* Every create, update, delete and reorder renumbers stepNumber on the
      server, and the row a mutation hands back was read before that renumber
      ran — so the numbers are only trustworthy after a fresh read. */
-  const refresh = useCallback(() => setTick((t) => t + 1), []);
+  const refresh = useCallback(() => setTick((n) => n + 1), []);
 
   const openNew = useCallback(() => {
     setTitleError("");
@@ -133,7 +138,7 @@ export default function ProcessStepsSection({ toast, confirm, newNonce }: Sectio
     if (!editing) return;
     const d = editing.draft;
     if (!d.titleAr.trim()) {
-      setTitleError("اكتبي عنوان الخطوة بالعربية.");
+      setTitleError(t("اكتبي عنوان الخطوة بالعربية.", "Write the step title in Arabic."));
       focusFirstError();
       return;
     }
@@ -148,27 +153,35 @@ export default function ProcessStepsSection({ toast, confirm, newNonce }: Sectio
       };
       if (editing.id === null) await rpc.processSteps.create<Step>(payload);
       else await rpc.processSteps.update<Step>({ id: editing.id, ...payload });
-      toast(editing.id === null ? "أُضيفت الخطوة ✓" : "حُفظت الخطوة ✓");
+      toast(editing.id === null ? t("أُضيفت الخطوة ✓", "Step added ✓") : t("حُفظت الخطوة ✓", "Step saved ✓"));
       openEditing(null);
       refresh();
+      onCountsChanged();
     } catch (e) {
-      toast(e instanceof RpcError ? e.message : "تعذّر حفظ الخطوة.", "bad");
+      toast(e instanceof RpcError ? e.message : t("تعذّر حفظ الخطوة.", "Could not save the step."), "bad");
     } finally {
       setSaving(false);
     }
   };
 
   const remove = async (s: Step) => {
-    const ok = await confirm(`سيُحذف «${s.titleAr}» نهائيًا من قسم «كيف أعمل؟».`, {
-      confirmLabel: "احذفي الخطوة",
-    });
+    const ok = await confirm(
+      t(
+        `سيُحذف «${s.titleAr}» نهائيًا من قسم «كيف أعمل؟».`,
+        `“${s.titleAr}” will be deleted permanently from the “How I work” section.`
+      ),
+      {
+        confirmLabel: t("احذفي الخطوة", "Delete step"),
+      }
+    );
     if (!ok) return;
     try {
       await rpc.processSteps.delete<{ ok: boolean }>({ id: s.id });
-      toast("حُذفت الخطوة ✓");
+      toast(t("حُذفت الخطوة ✓", "Step deleted ✓"));
       refresh();
+      onCountsChanged();
     } catch (e) {
-      toast(e instanceof RpcError ? e.message : "تعذّر حذف الخطوة.", "bad");
+      toast(e instanceof RpcError ? e.message : t("تعذّر حذف الخطوة.", "Could not delete the step."), "bad");
     }
   };
 
@@ -176,9 +189,13 @@ export default function ProcessStepsSection({ toast, confirm, newNonce }: Sectio
     setItems((prev) => prev.map((i) => (i.id === s.id ? { ...i, isVisible } : i)));
     try {
       await rpc.processSteps.setVisible<Step>({ id: s.id, isVisible });
+      onCountsChanged();
     } catch (e) {
       setItems((prev) => prev.map((i) => (i.id === s.id ? { ...i, isVisible: s.isVisible } : i)));
-      toast(e instanceof RpcError ? e.message : "تعذّر تغيير حالة الظهور.", "bad");
+      toast(
+        e instanceof RpcError ? e.message : t("تعذّر تغيير حالة الظهور.", "Could not change the visibility."),
+        "bad"
+      );
     }
   };
 
@@ -189,9 +206,10 @@ export default function ProcessStepsSection({ toast, confirm, newNonce }: Sectio
     try {
       await rpc.processSteps.reorder<{ ok: boolean }>({ ids });
       refresh();
+      onCountsChanged();
     } catch (e) {
       setItems(previous);
-      toast(e instanceof RpcError ? e.message : "تعذّر حفظ الترتيب الجديد.", "bad");
+      toast(e instanceof RpcError ? e.message : t("تعذّر حفظ الترتيب الجديد.", "Could not save the new order."), "bad");
     }
   };
 
@@ -200,35 +218,37 @@ export default function ProcessStepsSection({ toast, confirm, newNonce }: Sectio
       <div className="adm-panel">
         <div className="adm-panel-head">
           <div>
-            <h2>خطوات العمل</h2>
+            <h2>{t("خطوات العمل", "Process steps")}</h2>
             <p className="adm-field-hint">
-              الترتيب هنا هو الترتيب على الصفحة. الأرقام (01، 02، …) تتبع هذا الترتيب وتُعاد
-              ترقيمها وحدها عند سحب أي خطوة، فلا حاجة لكتابتها.
+              {t(
+                "الترتيب هنا هو الترتيب على الصفحة. الأرقام (01، 02، …) تتبع هذا الترتيب وتُعاد ترقيمها وحدها عند سحب أي خطوة، فلا حاجة لكتابتها.",
+                "The order here is the order on the page. The numbers (01, 02, …) follow this order and renumber themselves when you drag a step, so there is no need to type them."
+              )}
             </p>
           </div>
-          <button className="btn btn-ghost" onClick={openNew}>
-            <IconPlus /> خطوة جديدة
-          </button>
         </div>
 
         {error && items.length > 0 && (
           <p className="adm-err" role="alert">
             {error}{" "}
             <button type="button" className="adm-link" onClick={refresh}>
-              إعادة المحاولة
+              {t("إعادة المحاولة", "Try again")}
             </button>
           </p>
         )}
 
         {loading && !items.length ? (
-          <Loading label="جارٍ تحميل الخطوات…" />
+          <Loading label={t("جارٍ تحميل الخطوات…", "Loading steps…")} />
         ) : error && !items.length ? (
           <LoadError message={error} onRetry={refresh} />
         ) : !items.length ? (
           <EmptyState
-            title="لا توجد خطوات بعد"
-            body="قسم «كيف أعمل؟» يشرح للزائرة ما يحدث بعد أن تتواصل معك، خطوة بخطوة. أضيفي الخطوة الأولى ليظهر القسم على الصفحة الرئيسية."
-            actionLabel="أضيفي أول خطوة"
+            title={t("لا توجد خطوات بعد", "No steps yet")}
+            body={t(
+              "قسم «كيف أعمل؟» يشرح للزائرة ما يحدث بعد أن تتواصل معك، خطوة بخطوة. أضيفي الخطوة الأولى ليظهر القسم على الصفحة الرئيسية.",
+              "The “How I work” section explains to visitors, step by step, what happens after they get in touch with you. Add the first step to show the section on the home page."
+            )}
+            actionLabel={t("أضيفي أول خطوة", "Add the first step")}
             onAction={openNew}
           />
         ) : (
@@ -242,36 +262,41 @@ export default function ProcessStepsSection({ toast, confirm, newNonce }: Sectio
                   <button
                     type="button"
                     className="adm-item-open adm-item-title"
+                    dir="auto"
                     onClick={() => openEdit(s)}
                   >
                     {s.titleAr}
                   </button>
-                  {s.descriptionAr && <p className="adm-item-sub">{s.descriptionAr}</p>}
+                  {s.descriptionAr && (
+                    <p className="adm-item-sub" dir="auto">
+                      {s.descriptionAr}
+                    </p>
+                  )}
                   <span className="adm-item-meta">
-                    {!s.isVisible && <span>مخفية عن الموقع</span>}
+                    {!s.isVisible && <span>{t("مخفية عن الموقع", "Hidden from the site")}</span>}
                   </span>
                 </div>
                 <div className="adm-item-actions">
                   <Toggle
                     checked={s.isVisible}
                     onChange={(v) => setVisible(s, v)}
-                    label={`إظهار «${s.titleAr}» على الموقع`}
+                    label={t(`إظهار «${s.titleAr}» على الموقع`, `Show “${s.titleAr}” on the site`)}
                   />
                   <button
                     type="button"
                     className="adm-link"
                     onClick={() => openEdit(s)}
-                    aria-label={`تحرير «${s.titleAr}»`}
+                    aria-label={t(`تحرير «${s.titleAr}»`, `Edit “${s.titleAr}”`)}
                   >
-                    تحرير
+                    {t("تحرير", "Edit")}
                   </button>
                   <button
                     type="button"
                     className="adm-link adm-danger"
                     onClick={() => remove(s)}
-                    aria-label={`حذف «${s.titleAr}»`}
+                    aria-label={t(`حذف «${s.titleAr}»`, `Delete “${s.titleAr}”`)}
                   >
-                    حذف
+                    {t("حذف", "Delete")}
                   </button>
                 </div>
               </div>
@@ -283,8 +308,8 @@ export default function ProcessStepsSection({ toast, confirm, newNonce }: Sectio
       <Dialog
         open={editing !== null}
         onClose={() => void closeEditor()}
-        title={editing?.id === null ? "خطوة جديدة" : "تحرير الخطوة"}
-        subtitle="رقم الخطوة يُحسَب من ترتيبها في القائمة."
+        title={editing?.id === null ? t("خطوة جديدة", "New step") : t("تحرير الخطوة", "Edit step")}
+        subtitle={t("رقم الخطوة يُحسَب من ترتيبها في القائمة.", "The step number comes from its place in the list.")}
         footer={
           <>
             <button
@@ -292,10 +317,10 @@ export default function ProcessStepsSection({ toast, confirm, newNonce }: Sectio
               onClick={save}
               disabled={saving}
             >
-              {saving ? "جارٍ الحفظ…" : "حفظ"}
+              {saving ? t("جارٍ الحفظ…", "Saving…") : t("حفظ", "Save")}
             </button>
             <button className="adm-link" onClick={() => void closeEditor()}>
-              إلغاء
+              {t("إلغاء", "Cancel")}
             </button>
           </>
         }
@@ -303,35 +328,40 @@ export default function ProcessStepsSection({ toast, confirm, newNonce }: Sectio
         {editing && (
           <>
             <BilingualField
-              label="العنوان"
+              label={t("العنوان", "Title")}
               required
               error={titleError}
               valueAr={editing.draft.titleAr}
               valueEn={editing.draft.titleEn}
               onAr={(v) => patch({ titleAr: v })}
               onEn={(v) => patch({ titleEn: v })}
-              placeholder="مثل: استشارة مجانية"
+              placeholder={t("مثل: استشارة مجانية", "e.g. Free consultation")}
             />
             <BilingualField
-              label="الوصف"
+              label={t("الوصف", "Description")}
               multiline
               rows={4}
               valueAr={editing.draft.descriptionAr}
               valueEn={editing.draft.descriptionEn}
               onAr={(v) => patch({ descriptionAr: v })}
               onEn={(v) => patch({ descriptionEn: v })}
-              hint="سطران أو ثلاثة يشرحان ما يحدث في هذه الخطوة."
+              hint={t(
+                "سطران أو ثلاثة يشرحان ما يحدث في هذه الخطوة.",
+                "Two or three lines explaining what happens in this step."
+              )}
             />
             <div className="adm-field">
-              <span className="adm-field-label">الظهور على الموقع</span>
+              <span className="adm-field-label">{t("الظهور على الموقع", "Visibility on the site")}</span>
               <span style={{ display: "flex", alignItems: "center", gap: 10 }}>
                 <Toggle
                   checked={editing.draft.isVisible}
                   onChange={(v) => patch({ isVisible: v })}
-                  label="إظهار الخطوة على الموقع"
+                  label={t("إظهار الخطوة على الموقع", "Show the step on the site")}
                 />
                 <span className="adm-muted">
-                  {editing.draft.isVisible ? "ظاهرة للزوار" : "مخفية — محفوظة عندك فقط"}
+                  {editing.draft.isVisible
+                    ? t("ظاهرة للزوار", "Visible to visitors")
+                    : t("مخفية — محفوظة عندك فقط", "Hidden — saved for you only")}
                 </span>
               </span>
             </div>

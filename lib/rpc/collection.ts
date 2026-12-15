@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { dbq, one, tx } from "@/lib/db";
 import { adminProcedure, errors, type Router } from "./core";
+import { tr } from "@/lib/i18nServer";
 
 /* services, testimonials, processSteps, faq and statistics are the same screen
    five times: an ordered list of rows, each visible or not, each editable in
@@ -126,7 +127,7 @@ export function collectionRouter(spec: CollectionSpec): Router {
     handler: async (input) => {
       const data = input as Record<string, unknown>;
       const fields = writable(spec).filter((f) => data[f.column] !== undefined);
-      if (!fields.length) throw errors.badRequest("لا يوجد ما يُحفَظ.");
+      if (!fields.length) throw errors.badRequest(tr("لا يوجد ما يُحفَظ.", "Nothing to save."));
       const sets = fields.map((f, i) => `"${f.column}" = $${i + 2}`).join(", ");
       const row = await one(
         `UPDATE ${spec.table} SET ${sets} WHERE id = $1 RETURNING ${cols}`,

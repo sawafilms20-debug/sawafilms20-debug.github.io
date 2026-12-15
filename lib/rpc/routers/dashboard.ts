@@ -91,50 +91,28 @@ function lastLocalDays(days: number): string[] {
 }
 
 export const dashboardRouter: Router = {
+  /* The sidebar badges and the header's counts. The shell calls this every
+     minute and on every return to the tab, so it reads only small counters:
+     no events scan, no lists. The traffic figures live in dashboard.home and
+     on the analytics screen, which ask for them when they are on screen. */
   summary: adminProcedure({
     input: z.object({}).optional(),
     handler: async () => {
-      const [counts, traffic, recent, scheduled] = await Promise.all([
-        one<Record<string, string>>(
-          `SELECT
-             (SELECT count(*) FROM articles WHERE status='published')::text AS published,
-             -- Same definitions as the blog's tabs: a scheduled article is still
-             -- status 'draft' until it goes out, but it is not a draft.
-             (SELECT count(*) FROM articles WHERE status='draft' AND "scheduledAt" IS NULL)::text     AS drafts,
-             (SELECT count(*) FROM articles WHERE status='draft' AND "scheduledAt" IS NOT NULL)::text AS scheduled,
-             (SELECT count(*) FROM enquiries WHERE status IN ('new','read'))::text AS awaiting,
-             (SELECT count(*) FROM enquiries)::text                               AS total,
-             (SELECT count(*) FROM error_logs WHERE NOT "isResolved")::text        AS errors,
-             (SELECT count(*) FROM testimonials WHERE "pendingReview")::text       AS pending,
-             (SELECT count(*) FROM linkedin_posts
-               WHERE status='new' AND "archivedAt" IS NULL)::text                  AS linkedin`
-        ),
-        /* Kept for older callers (views30d, visitors30d, series). One scan
-           returns both the per-day rows and the total row. */
-        dbq<{ d: string | null; n: string; visitors: string }>(
-          `SELECT d, count(*) FILTER (WHERE type='pageview')::text AS n,
-                  count(DISTINCT visitor_id)::text AS visitors
-             FROM (SELECT to_char(date_trunc('day', ts AT TIME ZONE '${TZ}'), 'YYYY-MM-DD') AS d,
-                          type, visitor_id
-                     FROM events WHERE ts > now() - interval '30 days') x
-            GROUP BY GROUPING SETS ((d), ())`),
-        dbq(
-          `SELECT id, name, email, message, status, "createdAt"
-             FROM enquiries ORDER BY "createdAt" DESC LIMIT 6`
-        ),
-        dbq(
-          `SELECT id, slug, "titleAr", "scheduledAt"
-             FROM articles WHERE "scheduledAt" IS NOT NULL AND status <> 'published'
-            ORDER BY "scheduledAt" ASC LIMIT 6`
-        ),
-      ]);
-
-      const total = traffic.find((r) => r.d === null);
-      const perDay = new Map(traffic.filter((r) => r.d !== null).map((r) => [r.d as string, r.n]));
-
+      const counts = await one<Record<string, string>>(
+        `SELECT
+           (SELECT count(*) FROM articles WHERE status='published')::text AS published,
+           -- Same definitions as the blog's tabs: a scheduled article is still
+           -- status 'draft' until it goes out, but it is not a draft.
+           (SELECT count(*) FROM articles WHERE status='draft' AND "scheduledAt" IS NULL)::text     AS drafts,
+           (SELECT count(*) FROM articles WHERE status='draft' AND "scheduledAt" IS NOT NULL)::text AS scheduled,
+           (SELECT count(*) FROM enquiries WHERE status IN ('new','read'))::text AS awaiting,
+           (SELECT count(*) FROM enquiries)::text                               AS total,
+           (SELECT count(*) FROM error_logs WHERE NOT "isResolved")::text        AS errors,
+           (SELECT count(*) FROM testimonials WHERE "pendingReview")::text       AS pending,
+           (SELECT count(*) FROM linkedin_posts
+             WHERE status='new' AND "archivedAt" IS NULL)::text                  AS linkedin`
+      );
       return {
-        views30d: n(total?.n),
-        visitors30d: n(total?.visitors),
         published: n(counts?.published),
         drafts: n(counts?.drafts),
         scheduled: n(counts?.scheduled),
@@ -143,9 +121,6 @@ export const dashboardRouter: Router = {
         enquiriesTotal: n(counts?.total),
         openErrors: n(counts?.errors),
         pendingRecommendations: n(counts?.pending),
-        series: lastLocalDays(30).map((d) => ({ d, n: perDay.get(d) ?? "0" })),
-        recentEnquiries: recent,
-        scheduledArticles: scheduled,
       };
     },
   }),
@@ -183,11 +158,14 @@ export const dashboardRouter: Router = {
           `WITH ${BOUNDS}
            SELECT
              count(*) FILTER (WHERE e.ts >= b.cur_start AND e.type='pageview')::text AS views,
-             count(DISTINCT e.visitor_id) FILTER (WHERE e.ts >= b.cur_start)::text    AS visitors,
-             count(DISTINCT e.session_id) FILTER (WHERE e.ts >= b.cur_start)::text    AS sessions,
+             -- Visitors and sessions from pageviews only, as on «الزيارات»: a
+             -- leave ping or a click inside the window whose pageview fell
+             -- before it must not count here and not there.
+             count(DISTINCT e.visitor_id) FILTER (WHERE e.ts >= b.cur_start AND e.type='pageview')::text AS visitors,
+             count(DISTINCT e.session_id) FILTER (WHERE e.ts >= b.cur_start AND e.type='pageview')::text AS sessions,
              count(*) FILTER (WHERE e.ts < b.prev_end AND e.type='pageview')::text    AS "prevViews",
-             count(DISTINCT e.visitor_id) FILTER (WHERE e.ts < b.prev_end)::text      AS "prevVisitors",
-             count(DISTINCT e.session_id) FILTER (WHERE e.ts < b.prev_end)::text      AS "prevSessions"
+             count(DISTINCT e.visitor_id) FILTER (WHERE e.ts < b.prev_end AND e.type='pageview')::text AS "prevVisitors",
+             count(DISTINCT e.session_id) FILTER (WHERE e.ts < b.prev_end AND e.type='pageview')::text AS "prevSessions"
            FROM events e, b
            WHERE e.ts >= b.prev_start AND (e.ts >= b.cur_start OR e.ts < b.prev_end)`),
         // One row per local calendar day, zero-filled, so the sparkline never
@@ -200,8 +178,8 @@ export const dashboardRouter: Router = {
            )
            SELECT to_char(days.d, 'YYYY-MM-DD') AS d,
                   count(e.id) FILTER (WHERE e.type='pageview')::text AS views,
-                  count(DISTINCT e.visitor_id)::text                 AS visitors,
-                  count(DISTINCT e.session_id)::text                 AS sessions
+                  count(DISTINCT e.visitor_id) FILTER (WHERE e.type='pageview')::text AS visitors,
+                  count(DISTINCT e.session_id) FILTER (WHERE e.type='pageview')::text AS sessions
              FROM days
              LEFT JOIN events e
                ON e.ts >= (days.d AT TIME ZONE '${TZ}')

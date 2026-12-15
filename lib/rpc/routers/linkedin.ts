@@ -9,6 +9,7 @@ import {
   postTextFromHtml,
 } from "@/lib/linkedin";
 import { nextFreeSlug, slugify } from "@/lib/slug";
+import { tr } from "@/lib/i18nServer";
 
 /* The LinkedIn inbox.
  *
@@ -49,7 +50,8 @@ const httpUrl = z
   .string()
   .trim()
   .max(500)
-  .refine((v) => !v || /^https?:\/\//i.test(v), "الرابط يجب أن يبدأ بـ http")
+  // Built at import: tr() records the pair and the route translates it on the way out.
+  .refine((v) => !v || /^https?:\/\//i.test(v), tr("الرابط يجب أن يبدأ بـ http", "The link must start with http"))
   .transform((v) => v || null)
   .nullable()
   .optional();
@@ -162,7 +164,10 @@ export const linkedinRouter: Router = {
       const url = linkedInPostUrl(input.url);
       if (!url) {
         throw errors.badRequest(
-          "هذا ليس رابط منشور على LinkedIn. من المنشور: «…» ثم Copy link to post."
+          tr(
+            "هذا ليس رابط منشور على LinkedIn. من المنشور: «…» ثم Copy link to post.",
+            "This is not a link to a LinkedIn post. On the post: “…”, then Copy link to post."
+          )
         );
       }
 
@@ -180,14 +185,20 @@ export const linkedinRouter: Router = {
           },
         });
       } catch {
-        throw errors.badRequest("تعذّر الوصول إلى LinkedIn. حاولي بعد قليل.");
+        throw errors.badRequest(
+          tr("تعذّر الوصول إلى LinkedIn. حاولي بعد قليل.", "Could not reach LinkedIn. Try again in a moment.")
+        );
       }
 
       /* One hop, and only onto a host this function would have accepted in the
          first place — that is what makes the allow-list mean anything. */
       if (res.status >= 300 && res.status < 400) {
         const next = linkedInPostUrl(res.headers.get("location") || "");
-        if (!next) throw errors.badRequest("رابط المنشور يحوّل إلى مكان غير متوقع.");
+        if (!next) {
+          throw errors.badRequest(
+            tr("رابط المنشور يحوّل إلى مكان غير متوقع.", "The post link redirects somewhere unexpected.")
+          );
+        }
         try {
           res = await fetch(next, {
             redirect: "error",
@@ -199,15 +210,20 @@ export const linkedinRouter: Router = {
             },
           });
         } catch {
-          throw errors.badRequest("تعذّر الوصول إلى LinkedIn. حاولي بعد قليل.");
+          throw errors.badRequest(
+            tr("تعذّر الوصول إلى LinkedIn. حاولي بعد قليل.", "Could not reach LinkedIn. Try again in a moment.")
+          );
         }
       }
 
       if (!res.ok) {
         throw errors.badRequest(
           res.status === 999
-            ? "LinkedIn رفض الطلب. جرّبي نسخ نص المنشور بدل الرابط."
-            : `تعذّرت قراءة المنشور (${res.status}).`
+            ? tr(
+                "LinkedIn رفض الطلب. جرّبي نسخ نص المنشور بدل الرابط.",
+                "LinkedIn refused the request. Try copying the post’s text instead of the link."
+              )
+            : tr(`تعذّرت قراءة المنشور (${res.status}).`, `Could not read the post (${res.status}).`)
         );
       }
 
@@ -216,7 +232,10 @@ export const linkedinRouter: Router = {
       const found = postTextFromHtml(html);
       if (!found) {
         throw errors.badRequest(
-          "لم أجد نص المنشور في الصفحة. جرّبي نسخ النص بدل الرابط."
+          tr(
+            "لم أجد نص المنشور في الصفحة. جرّبي نسخ النص بدل الرابط.",
+            "The post’s text is not on that page. Try copying the text instead of the link."
+          )
         );
       }
       return { text: found.text, truncated: found.truncated, postUrl: url };
@@ -230,7 +249,7 @@ export const linkedinRouter: Router = {
   addPaste: adminProcedure({
     rateLimit: { max: 60, windowMs: 10 * 60 * 1000 },
     input: z.object({
-      text: z.string().trim().min(1, "الصقي نص المنشور.").max(30000),
+      text: z.string().trim().min(1, tr("الصقي نص المنشور.", "Paste the post’s text.")).max(30000),
       postUrl: httpUrl,
       postedAt: z.string().trim().max(40).optional().nullable(),
     }),
@@ -263,7 +282,7 @@ export const linkedinRouter: Router = {
   pasteAsDraft: adminProcedure({
     rateLimit: { max: 60, windowMs: 10 * 60 * 1000 },
     input: z.object({
-      text: z.string().trim().min(1, "الصقي نص المنشور.").max(30000),
+      text: z.string().trim().min(1, tr("الصقي نص المنشور.", "Paste the post’s text.")).max(30000),
       postUrl: httpUrl,
     }),
     handler: async (input, ctx) => {
@@ -339,13 +358,19 @@ export const linkedinRouter: Router = {
   importArchive: adminProcedure({
     rateLimit: { max: 10, windowMs: 10 * 60 * 1000 },
     input: z.object({
-      csv: z.string().min(1).max(1_500_000, "الملف كبير جدًا — أرسليه على دفعات."),
+      csv: z
+        .string()
+        .min(1)
+        .max(1_500_000, tr("الملف كبير جدًا — أرسليه على دفعات.", "The file is too large — send it in parts.")),
     }),
     handler: async (input) => {
       const rows = parseSharesCsv(input.csv);
       if (!rows.length) {
         throw errors.badRequest(
-          "لم أجد منشورات في هذا الملف. تأكدي أنه Shares.csv من أرشيف LinkedIn."
+          tr(
+            "لم أجد منشورات في هذا الملف. تأكدي أنه Shares.csv من أرشيف LinkedIn.",
+            "There are no posts in this file. Make sure it is Shares.csv from your LinkedIn archive."
+          )
         );
       }
 
@@ -392,7 +417,13 @@ export const linkedinRouter: Router = {
         .trim()
         .min(1)
         .max(100)
-        .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, "الرابط يقبل حروفًا لاتينية صغيرة وأرقامًا وشرطات فقط."),
+        .regex(
+          /^[a-z0-9]+(?:-[a-z0-9]+)*$/,
+          tr(
+            "الرابط يقبل حروفًا لاتينية صغيرة وأرقامًا وشرطات فقط.",
+            "The link takes lowercase Latin letters, numbers and hyphens only."
+          )
+        ),
       titleAr: z.string().trim().min(1).max(500),
       excerptAr: z.string().trim().max(2000).optional().nullable(),
       bodyAr: z.string().max(200000),
@@ -411,10 +442,10 @@ export const linkedinRouter: Router = {
       // Converted with no article left means the article was deleted; the
       // post is free to become one again.
       if (post.status === "converted" && post.articleId !== null) {
-        throw errors.conflict("هذا المنشور تحوّل إلى مقال بالفعل.");
+        throw errors.conflict(tr("هذا المنشور تحوّل إلى مقال بالفعل.", "This post is already an article."));
       }
       if (await one(`SELECT id FROM articles WHERE slug = $1`, [input.slug])) {
-        throw errors.conflict("هذا الرابط مستخدم في مقال آخر.");
+        throw errors.conflict(tr("هذا الرابط مستخدم في مقال آخر.", "Another article already uses this link."));
       }
 
       const words = input.bodyAr.trim().match(/[\p{L}\p{N}]+/gu)?.length ?? 0;

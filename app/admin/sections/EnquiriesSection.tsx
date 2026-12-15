@@ -18,6 +18,7 @@ import {
   useUnsavedChanges,
 } from "../ui";
 import { IconExport } from "../icons";
+import { plural, t, useLang } from "../i18n";
 
 /* The inbox, read as a pipeline: جديدة → مقروءة → تم الرد → مؤرشفة.
    Every row belongs to exactly one of those, so the tabs are the whole story
@@ -56,35 +57,47 @@ type ListResult = {
 
 const PER_PAGE = 25;
 
-const STATUS_LABEL: Record<EnquiryStatus, string> = {
-  new: "جديدة",
-  read: "مقروءة",
-  replied: "تم الرد",
-  archived: "مؤرشفة",
+/* Labels are pairs, read with t() where they are drawn: a module-level t()
+   would freeze the language at import. */
+const STATUS_LABEL: Record<EnquiryStatus, { ar: string; en: string }> = {
+  new: { ar: "جديدة", en: "New" },
+  read: { ar: "مقروءة", en: "Read" },
+  replied: { ar: "تم الرد", en: "Replied" },
+  archived: { ar: "مؤرشفة", en: "Archived" },
 };
 
-const STATUS_OPTIONS: { value: EnquiryStatus; label: string }[] = [
-  { value: "new", label: STATUS_LABEL.new },
-  { value: "read", label: STATUS_LABEL.read },
-  { value: "replied", label: STATUS_LABEL.replied },
-  { value: "archived", label: STATUS_LABEL.archived },
-];
+const statusLabel = (s: EnquiryStatus) => t(STATUS_LABEL[s].ar, STATUS_LABEL[s].en);
 
-const SOURCE_LABEL: Record<string, string> = {
-  homepage: "الصفحة الرئيسية",
-  "contact-page": "صفحة التواصل",
-  "contact-form": "نموذج التواصل",
-  "blog-subscribe": "نموذج المدوّنة",
+const STATUSES: EnquiryStatus[] = ["new", "read", "replied", "archived"];
+
+/* Sources are stored as raw keys; an unknown key is shown as it is. */
+const SOURCE_LABEL: Record<string, { ar: string; en: string }> = {
+  homepage: { ar: "الصفحة الرئيسية", en: "Home page" },
+  "contact-page": { ar: "صفحة التواصل", en: "Contact page" },
+  "contact-form": { ar: "نموذج التواصل", en: "Contact form" },
+  "blog-subscribe": { ar: "نموذج المدوّنة", en: "Blog form" },
 };
 
-const sourceLabel = (s: string | null) => (s ? SOURCE_LABEL[s] ?? s : "مصدر غير معروف");
+const sourceLabel = (s: string | null) => {
+  if (!s) return t("مصدر غير معروف", "Unknown source");
+  const l = Object.hasOwn(SOURCE_LABEL, s) ? SOURCE_LABEL[s] : null;
+  return l ? t(l.ar, l.en) : s;
+};
 
-/** Arabic counts the first ten differently from the rest. */
-function countLabel(n: number): string {
-  if (n === 1) return "رسالة واحدة";
-  if (n === 2) return "رسالتين";
-  if (n <= 10) return `${n} رسائل`;
-  return `${n} رسالة`;
+/** Arabic counts the first ten differently from the rest (zero included, as
+ *  «0 رسائل»). */
+const countLabel = (n: number) =>
+  plural(
+    n,
+    { one: "رسالة واحدة", two: "رسالتين", few: "# رسائل", many: n === 0 ? "# رسائل" : "# رسالة" },
+    { one: "1 message", other: "# messages" }
+  );
+
+/** The start of a message, for its row: the whole text is one click away. */
+function excerpt(text: string, max = 140): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  const chars = Array.from(flat);
+  return chars.length > max ? `${chars.slice(0, max).join("").trimEnd()}…` : flat;
 }
 
 function downloadCsv(csv: string, fileName: string) {
@@ -136,6 +149,7 @@ export default function EnquiriesSection({
   onCountsChanged,
   intent,
 }: SectionProps) {
+  const lang = useLang();
   const [filter, setFilter] = useState<Filter>(() => {
     const f = intent?.startsWith("filter:") ? (intent.slice(7) as Filter) : null;
     return f && FILTERS.includes(f) ? f : "awaiting";
@@ -167,11 +181,11 @@ export default function EnquiriesSection({
   const staleAfterDialog = useRef(false);
 
   useEffect(() => {
-    const t = setTimeout(() => {
+    const timer = setTimeout(() => {
       setQuery(search.trim());
       setPage(1);
     }, 300);
-    return () => clearTimeout(t);
+    return () => clearTimeout(timer);
   }, [search]);
 
   useEffect(() => {
@@ -204,7 +218,9 @@ export default function EnquiriesSection({
         setTotal(0);
         // Inline rather than a toast: a failed load leaves an empty screen that
         // needs an explanation and a retry in the place the rows should be.
-        setError(e instanceof RpcError ? e.message : "تعذّر تحميل الرسائل.");
+        setError(
+          e instanceof RpcError ? e.message : t("تعذّر تحميل الرسائل.", "Could not load messages.")
+        );
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -227,16 +243,16 @@ export default function EnquiriesSection({
     () => [
       {
         value: "awaiting" as Filter,
-        label: "تنتظر الرد",
+        label: t("تنتظر الرد", "Awaiting reply"),
         count: (counts.new ?? 0) + (counts.read ?? 0),
       },
-      { value: "new" as Filter, label: STATUS_LABEL.new, count: counts.new ?? 0 },
-      { value: "read" as Filter, label: STATUS_LABEL.read, count: counts.read ?? 0 },
-      { value: "replied" as Filter, label: STATUS_LABEL.replied, count: counts.replied ?? 0 },
-      { value: "archived" as Filter, label: STATUS_LABEL.archived, count: counts.archived ?? 0 },
-      { value: "all" as Filter, label: "الكل", count: allCount },
+      { value: "new" as Filter, label: statusLabel("new"), count: counts.new ?? 0 },
+      { value: "read" as Filter, label: statusLabel("read"), count: counts.read ?? 0 },
+      { value: "replied" as Filter, label: statusLabel("replied"), count: counts.replied ?? 0 },
+      { value: "archived" as Filter, label: statusLabel("archived"), count: counts.archived ?? 0 },
+      { value: "all" as Filter, label: t("الكل", "All"), count: allCount },
     ],
-    [counts, allCount]
+    [counts, allCount, lang]
   );
 
   const reload = () => setNonce((n) => n + 1);
@@ -254,9 +270,18 @@ export default function EnquiriesSection({
       }));
       staleAfterDialog.current = true;
       onCountsChanged();
-      if (!quiet) toast(`الحالة الآن «${STATUS_LABEL[status]}» ✓`);
+      if (!quiet) {
+        toast(
+          t(`الحالة الآن «${statusLabel(status)}» ✓`, `Status is now “${statusLabel(status)}” ✓`)
+        );
+      }
     } catch (e) {
-      toast(e instanceof RpcError ? e.message : "تعذّر تغيير حالة الرسالة.", "bad");
+      toast(
+        e instanceof RpcError
+          ? e.message
+          : t("تعذّر تغيير حالة الرسالة.", "Could not change the message status."),
+        "bad"
+      );
     }
   };
 
@@ -281,7 +306,12 @@ export default function EnquiriesSection({
         if (!cancelled) openRow(row);
       })
       .catch((e: unknown) => {
-        if (!cancelled) toast(e instanceof RpcError ? e.message : "تعذّر فتح الرسالة.", "bad");
+        if (!cancelled) {
+          toast(
+            e instanceof RpcError ? e.message : t("تعذّر فتح الرسالة.", "Could not open the message."),
+            "bad"
+          );
+        }
       });
     return () => {
       cancelled = true;
@@ -308,7 +338,9 @@ export default function EnquiriesSection({
       setNotesSaved(true);
       return true;
     } catch (e) {
-      setNotesError(e instanceof RpcError ? e.message : "تعذّر حفظ الملاحظات.");
+      setNotesError(
+        e instanceof RpcError ? e.message : t("تعذّر حفظ الملاحظات.", "Could not save the notes.")
+      );
       return false;
     } finally {
       setSavingNotes(false);
@@ -319,8 +351,8 @@ export default function EnquiriesSection({
   saveNotesRef.current = saveNotes;
   useEffect(() => {
     if (!notesDirty) return;
-    const t = setTimeout(() => void saveNotesRef.current(), 1200);
-    return () => clearTimeout(t);
+    const timer = setTimeout(() => void saveNotesRef.current(), 1200);
+    return () => clearTimeout(timer);
   }, [notes, notesDirty]);
 
   const closeDetail = async () => {
@@ -330,7 +362,10 @@ export default function EnquiriesSection({
         !ok &&
         !(await confirmDiscard(
           confirm,
-          "تعذّر حفظ الملاحظات الآن. هل تغلقين الرسالة وتتركين ما كتبتِه؟"
+          t(
+            "تعذّر حفظ الملاحظات الآن. هل تغلقين الرسالة وتتركين ما كتبتِه؟",
+            "The notes could not be saved just now. Close the message and discard what you wrote?"
+          )
         ))
       ) {
         return;
@@ -345,8 +380,11 @@ export default function EnquiriesSection({
 
   const removeOne = async (row: Enquiry) => {
     const ok = await confirm(
-      `سيتم حذف رسالة ${row.name} نهائيًا، ولا يمكن التراجع عن ذلك.`,
-      { confirmLabel: "احذفي الرسالة" }
+      t(
+        `سيتم حذف رسالة ${row.name} نهائيًا، ولا يمكن التراجع عن ذلك.`,
+        `The message from ${row.name} will be deleted permanently. This cannot be undone.`
+      ),
+      { confirmLabel: t("احذفي الرسالة", "Delete message") }
     );
     if (!ok) return;
     try {
@@ -355,9 +393,12 @@ export default function EnquiriesSection({
       staleAfterDialog.current = false;
       reload();
       onCountsChanged();
-      toast("حُذفت الرسالة ✓");
+      toast(t("حُذفت الرسالة ✓", "Message deleted ✓"));
     } catch (e) {
-      toast(e instanceof RpcError ? e.message : "تعذّر حذف الرسالة.", "bad");
+      toast(
+        e instanceof RpcError ? e.message : t("تعذّر حذف الرسالة.", "Could not delete the message."),
+        "bad"
+      );
     }
   };
 
@@ -368,9 +409,19 @@ export default function EnquiriesSection({
       const r = await rpc.enquiries.bulkStatus<{ updated: number }>({ ids: selected, status });
       reload();
       onCountsChanged();
-      toast(`تم تحديث ${countLabel(r.updated)} إلى «${STATUS_LABEL[status]}» ✓`);
+      toast(
+        t(
+          `تم تحديث ${countLabel(r.updated)} إلى «${statusLabel(status)}» ✓`,
+          `${countLabel(r.updated)} marked “${statusLabel(status)}” ✓`
+        )
+      );
     } catch (e) {
-      toast(e instanceof RpcError ? e.message : "تعذّر تحديث الرسائل المحددة.", "bad");
+      toast(
+        e instanceof RpcError
+          ? e.message
+          : t("تعذّر تحديث الرسائل المحددة.", "Could not update the selected messages."),
+        "bad"
+      );
     } finally {
       setBusy(false);
     }
@@ -379,8 +430,11 @@ export default function EnquiriesSection({
   const bulkDelete = async () => {
     if (!selected.length) return;
     const ok = await confirm(
-      `سيتم حذف ${countLabel(selected.length)} نهائيًا، ولا يمكن التراجع عن ذلك.`,
-      { confirmLabel: "احذفي نهائيًا" }
+      t(
+        `سيتم حذف ${countLabel(selected.length)} نهائيًا، ولا يمكن التراجع عن ذلك.`,
+        `${countLabel(selected.length)} will be deleted permanently. This cannot be undone.`
+      ),
+      { confirmLabel: t("احذفي نهائيًا", "Delete permanently") }
     );
     if (!ok) return;
     setBusy(true);
@@ -392,8 +446,17 @@ export default function EnquiriesSection({
     const failed = results.filter((r) => r.status === "rejected").length;
     reload();
     onCountsChanged();
-    if (failed) toast(`تعذّر حذف ${countLabel(failed)} من المحدد.`, "bad");
-    else toast(`تم حذف ${countLabel(selected.length)} ✓`);
+    if (failed) {
+      toast(
+        t(
+          `تعذّر حذف ${countLabel(failed)} من المحدد.`,
+          `Could not delete ${countLabel(failed)} of the selection.`
+        ),
+        "bad"
+      );
+    } else {
+      toast(t(`تم حذف ${countLabel(selected.length)} ✓`, `${countLabel(selected.length)} deleted ✓`));
+    }
   };
 
   const exportCsv = async () => {
@@ -401,13 +464,16 @@ export default function EnquiriesSection({
     try {
       const r = await rpc.enquiries.exportCsv<{ csv: string; count: number }>();
       if (!r.count) {
-        toast("لا توجد رسائل لتصديرها بعد.", "bad");
+        toast(t("لا توجد رسائل لتصديرها بعد.", "There are no messages to export yet."), "bad");
         return;
       }
       downloadCsv(r.csv, `enquiries-${today()}.csv`);
-      toast(`تم تصدير ${countLabel(r.count)} ✓`);
+      toast(t(`تم تصدير ${countLabel(r.count)} ✓`, `${countLabel(r.count)} exported ✓`));
     } catch (e) {
-      toast(e instanceof RpcError ? e.message : "تعذّر تصدير الرسائل.", "bad");
+      toast(
+        e instanceof RpcError ? e.message : t("تعذّر تصدير الرسائل.", "Could not export messages."),
+        "bad"
+      );
     } finally {
       setExporting(false);
     }
@@ -423,7 +489,10 @@ export default function EnquiriesSection({
       <Toolbar
         search={search}
         onSearch={setSearch}
-        placeholder="ابحثي بالاسم أو البريد أو نص الرسالة…"
+        placeholder={t(
+          "ابحثي بالاسم أو البريد أو نص الرسالة…",
+          "Search name, email or message…"
+        )}
       >
         <Segmented<Filter>
           value={filter}
@@ -432,7 +501,7 @@ export default function EnquiriesSection({
             setFilter(v);
             setPage(1);
           }}
-          ariaLabel="تصفية الرسائل حسب الحالة"
+          ariaLabel={t("تصفية الرسائل حسب الحالة", "Filter messages by status")}
         />
         <button
           type="button"
@@ -440,20 +509,23 @@ export default function EnquiriesSection({
           onClick={exportCsv}
           disabled={exporting}
         >
-          <IconExport /> {exporting ? "جارٍ التصدير…" : "تصدير CSV"}
+          <IconExport />{" "}
+          {exporting ? t("جارٍ التصدير…", "Exporting…") : t("تصدير CSV", "Export CSV")}
         </button>
       </Toolbar>
 
       {selected.length > 0 && (
         <div className="adm-bulkbar">
-          <span>{countLabel(selected.length)} محددة</span>
+          <span>
+            {countLabel(selected.length)} {t("محددة", "selected")}
+          </span>
           <button
             type="button"
             className="adm-link"
             onClick={() => bulkStatus("replied")}
             disabled={busy}
           >
-            تعليم «تم الرد»
+            {t("تعليم «تم الرد»", "Mark as “Replied”")}
           </button>
           <button
             type="button"
@@ -461,7 +533,7 @@ export default function EnquiriesSection({
             onClick={() => bulkStatus("archived")}
             disabled={busy}
           >
-            أرشفة
+            {t("أرشفة", "Archive")}
           </button>
           <button
             type="button"
@@ -469,7 +541,7 @@ export default function EnquiriesSection({
             onClick={bulkDelete}
             disabled={busy}
           >
-            حذف
+            {t("حذف", "Delete")}
           </button>
           <button
             type="button"
@@ -477,24 +549,27 @@ export default function EnquiriesSection({
             onClick={() => setSelected(items.map((i) => i.id))}
             disabled={busy || selected.length === items.length}
           >
-            تحديد كل الظاهر
+            {t("تحديد كل الظاهر", "Select all shown")}
           </button>
           <button type="button" className="adm-link" onClick={() => setSelected([])}>
-            إلغاء التحديد
+            {t("إلغاء التحديد", "Clear selection")}
           </button>
         </div>
       )}
 
       {loading ? (
-        <Loading label="جارٍ تحميل الرسائل…" />
+        <Loading label={t("جارٍ تحميل الرسائل…", "Loading messages…")} />
       ) : error ? (
         <LoadError message={error} onRetry={reload} />
       ) : items.length === 0 ? (
         filtering ? (
           <EmptyState
-            title="لا رسائل هنا"
-            body="لا توجد رسالة تطابق البحث أو التبويب المفتوح. جرّبي تبويب «الكل» لرؤية كل ما وصل."
-            actionLabel="عرض كل الرسائل"
+            title={t("لا رسائل هنا", "No messages here")}
+            body={t(
+              "لا توجد رسالة تطابق البحث أو التبويب المفتوح. جرّبي تبويب «الكل» لرؤية كل ما وصل.",
+              "No message matches the search or the open tab. Try the “All” tab to see everything that came in."
+            )}
+            actionLabel={t("عرض كل الرسائل", "Show all messages")}
             onAction={() => {
               setFilter("all");
               setSearch("");
@@ -504,47 +579,78 @@ export default function EnquiriesSection({
           />
         ) : (
           <EmptyState
-            title="لا رسائل تنتظر ردّك"
-            body="رسائل نموذج التواصل على الموقع تصل إلى هنا: الاسم والبريد ونص الرسالة، مع الصفحة التي أُرسلت منها. ما رددتِ عليه تجدينه في «تم الرد»، وكل ما وصل سابقًا في «الكل»."
-            actionLabel="تحديث القائمة"
+            title={t("لا رسائل تنتظر ردّك", "No messages awaiting your reply")}
+            body={t(
+              "رسائل نموذج التواصل على الموقع تصل إلى هنا: الاسم والبريد ونص الرسالة، مع الصفحة التي أُرسلت منها. ما رددتِ عليه تجدينه في «تم الرد»، وكل ما وصل سابقًا في «الكل».",
+              "Messages from the contact form on the site arrive here: the name, email and message, with the page they were sent from. What you have answered is under “Replied”, and everything that came in before is under “All”."
+            )}
+            actionLabel={t("تحديث القائمة", "Refresh list")}
             onAction={reload}
           />
         )
       ) : (
         <>
-          <div className="adm-list">
-            {items.map((row) => {
-              const isSelected = selected.includes(row.id);
-              return (
-                <div className={`adm-item ${isSelected ? "selected" : ""}`} key={row.id}>
-                  <input
-                    type="checkbox"
-                    className="adm-checkbox"
-                    checked={isSelected}
-                    onChange={() => toggleOne(row.id)}
-                    aria-label={`تحديد رسالة ${row.name}`}
-                  />
-                  <button
-                    type="button"
-                    className="adm-item-main adm-item-open"
-                    onClick={() => openRow(row)}
-                  >
-                    <span className="adm-item-title">{row.name}</span>
-                    <span className="adm-item-sub" dir="auto">
-                      {row.message}
-                    </span>
-                    <span className="adm-item-meta">
-                      <bdi dir="ltr">{row.email}</bdi>
-                      <span>{sourceLabel(row.source)}</span>
-                      <span>{relativeTime(row.createdAt)}</span>
-                    </span>
-                  </button>
-                  <div className="adm-item-actions">
-                    <span className={`adm-chip ${row.status}`}>{STATUS_LABEL[row.status]}</span>
-                  </div>
-                </div>
-              );
-            })}
+          <div className="adm-table-wrap">
+            <table className="adm-table">
+              <thead>
+                <tr>
+                  <th scope="col" className="adm-td-check">
+                    <span className="adm-sr">{t("تحديد", "Select")}</span>
+                  </th>
+                  <th scope="col">{t("الاسم", "Name")}</th>
+                  <th scope="col">{t("البريد الإلكتروني", "Email")}</th>
+                  <th scope="col">{t("المصدر", "Source")}</th>
+                  <th scope="col">{t("وصلت", "Received")}</th>
+                  <th scope="col">{t("الحالة", "Status")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {items.map((row) => {
+                  const isSelected = selected.includes(row.id);
+                  return (
+                    <tr className={isSelected ? "selected" : undefined} key={row.id}>
+                      <td className="adm-td-check">
+                        <input
+                          type="checkbox"
+                          className="adm-checkbox"
+                          checked={isSelected}
+                          onChange={() => toggleOne(row.id)}
+                          aria-label={t(
+                            `تحديد رسالة ${row.name}`,
+                            `Select the message from ${row.name}`
+                          )}
+                        />
+                      </td>
+                      <td className="adm-td-main">
+                        <button
+                          type="button"
+                          className="adm-item-open adm-item-title"
+                          onClick={() => openRow(row)}
+                        >
+                          {row.name}
+                        </button>
+                        <span className="adm-td-sub" dir="auto">
+                          {excerpt(row.message)}
+                        </span>
+                      </td>
+                      {/* A short label: on a phone it shares one line with the address. */}
+                      <td className="adm-td-muted" data-label={t("البريد", "Email")}>
+                        <bdi dir="ltr">{row.email}</bdi>
+                      </td>
+                      <td className="adm-td-muted" data-label={t("المصدر", "Source")}>
+                        {sourceLabel(row.source)}
+                      </td>
+                      <td className="adm-td-muted" data-label={t("وصلت", "Received")}>
+                        {relativeTime(row.createdAt)}
+                      </td>
+                      <td>
+                        <span className={`adm-chip ${row.status}`}>{statusLabel(row.status)}</span>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
 
           <Pagination page={page} perPage={PER_PAGE} total={total} onPage={setPage} />
@@ -557,32 +663,37 @@ export default function EnquiriesSection({
           width={660}
           onClose={() => void closeDetail()}
           title={detail.name}
-          subtitle={`وصلت ${relativeTime(detail.createdAt)} · ${formatDate(detail.createdAt)}`}
+          subtitle={t(
+            `وصلت ${relativeTime(detail.createdAt)} · ${formatDate(detail.createdAt)}`,
+            `Received ${relativeTime(detail.createdAt)} · ${formatDate(detail.createdAt)}`
+          )}
           footer={
             <>
+              {/* The subject stays Arabic whatever the dashboard's language: it
+                  goes to the client, and the site writes to clients in Arabic. */}
               <a
                 className="btn btn-gold"
                 href={`mailto:${detail.email}?subject=${encodeURIComponent(
                   "رد على رسالتك عبر الموقع"
                 )}`}
               >
-                الرد بالبريد
+                {t("الرد بالبريد", "Reply by email")}
               </a>
               <button
                 type="button"
                 className="adm-link adm-danger"
                 onClick={() => removeOne(detail)}
               >
-                حذف الرسالة
+                {t("حذف الرسالة", "Delete message")}
               </button>
               <button type="button" className="adm-link" onClick={() => void closeDetail()}>
-                إغلاق
+                {t("إغلاق", "Close")}
               </button>
             </>
           }
         >
           <div className="adm-field">
-            <span className="adm-field-label">نص الرسالة</span>
+            <span className="adm-field-label">{t("نص الرسالة", "Message")}</span>
             <p dir="auto" style={{ margin: 0, whiteSpace: "pre-wrap", lineHeight: 1.9 }}>
               {detail.message}
             </p>
@@ -591,22 +702,28 @@ export default function EnquiriesSection({
           <div className="adm-toolbar2">
             <Segmented<EnquiryStatus>
               value={detail.status}
-              options={STATUS_OPTIONS}
+              options={STATUSES.map((value) => ({ value, label: statusLabel(value) }))}
               onChange={(s) => applyStatus(detail, s)}
-              ariaLabel="حالة الرسالة"
+              ariaLabel={t("حالة الرسالة", "Message status")}
             />
           </div>
 
           <Field
-            label="ملاحظات خاصة"
-            hint="تُحفظ وحدها أثناء الكتابة. لا تغادر لوحة التحكم: لا يراها المرسِل ولا تظهر على الموقع."
+            label={t("ملاحظات خاصة", "Private notes")}
+            hint={t(
+              "تُحفظ وحدها أثناء الكتابة. لا تغادر لوحة التحكم: لا يراها المرسِل ولا تظهر على الموقع.",
+              "Saved on their own as you type. They never leave the dashboard: the sender does not see them and they do not appear on the site."
+            )}
             error={notesError}
           >
             <textarea
-              dir="rtl"
+              dir="auto"
               rows={4}
               value={notes}
-              placeholder="ما اتفقتِ عليه، موعد المتابعة، أي شيء يخصك…"
+              placeholder={t(
+                "ما اتفقتِ عليه، موعد المتابعة، أي شيء يخصك…",
+                "What you agreed, when to follow up, anything for yourself…"
+              )}
               onChange={(e) => {
                 setNotes(e.target.value);
                 setNotesSaved(false);
@@ -620,32 +737,32 @@ export default function EnquiriesSection({
               aria-live="polite"
             >
               {savingNotes
-                ? "جارٍ حفظ الملاحظات…"
+                ? t("جارٍ حفظ الملاحظات…", "Saving notes…")
                 : notesDirty
                   ? notesError
                     ? ""
-                    : "تُحفظ بعد لحظة…"
+                    : t("تُحفظ بعد لحظة…", "Saving in a moment…")
                   : notesSaved
-                    ? "حُفظت الملاحظات ✓"
+                    ? t("حُفظت الملاحظات ✓", "Notes saved ✓")
                     : ""}
             </span>
             {notesError && (
               <button type="button" className="adm-link" onClick={() => void saveNotes()}>
-                أعيدي محاولة الحفظ
+                {t("أعيدي محاولة الحفظ", "Try saving again")}
               </button>
             )}
           </div>
 
           <div className="adm-kv">
             <div>
-              <span>البريد الإلكتروني</span>
+              <span>{t("البريد الإلكتروني", "Email")}</span>
               <b>
                 <bdi dir="ltr">{detail.email}</bdi>
               </b>
             </div>
             {detail.phone && (
               <div>
-                <span>الهاتف</span>
+                <span>{t("الهاتف", "Phone")}</span>
                 <b>
                   <bdi dir="ltr">{detail.phone}</bdi>
                 </b>
@@ -653,17 +770,17 @@ export default function EnquiriesSection({
             )}
             {detail.serviceInterest && (
               <div>
-                <span>الخدمة المطلوبة</span>
+                <span>{t("الخدمة المطلوبة", "Service requested")}</span>
                 <b>{detail.serviceInterest}</b>
               </div>
             )}
             <div>
-              <span>الصفحة التي أُرسلت منها</span>
+              <span>{t("الصفحة التي أُرسلت منها", "Sent from")}</span>
               <b>{sourceLabel(detail.source)}</b>
             </div>
             {detail.utmSource && (
               <div>
-                <span>مصدر الحملة (UTM)</span>
+                <span>{t("مصدر الحملة (UTM)", "Campaign source (UTM)")}</span>
                 <b>
                   <bdi dir="ltr">{detail.utmSource}</bdi>
                 </b>
@@ -671,18 +788,18 @@ export default function EnquiriesSection({
             )}
             {detail.utmCampaign && (
               <div>
-                <span>اسم الحملة (UTM)</span>
+                <span>{t("اسم الحملة (UTM)", "Campaign name (UTM)")}</span>
                 <b>
                   <bdi dir="ltr">{detail.utmCampaign}</bdi>
                 </b>
               </div>
             )}
             <div>
-              <span>تاريخ الوصول</span>
+              <span>{t("تاريخ الوصول", "Received on")}</span>
               <b>{formatDate(detail.createdAt)}</b>
             </div>
             <div>
-              <span>آخر تحديث</span>
+              <span>{t("آخر تحديث", "Last updated")}</span>
               <b>{relativeTime(detail.updatedAt)}</b>
             </div>
           </div>

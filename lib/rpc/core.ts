@@ -1,6 +1,7 @@
 import type { NextRequest } from "next/server";
 import type { ZodType } from "zod";
 import type { AdminUser } from "@/lib/auth";
+import { tr } from "@/lib/i18nServer";
 
 /* A very small RPC layer: one POST endpoint, one router per domain, one
    procedure per operation. It exists so that authentication, the CSRF origin
@@ -86,21 +87,29 @@ export class RpcError extends Error {
   }
 }
 
+/* Messages are picked when the error is made, inside the request, so they
+   follow the dashboard's language (lib/i18nServer). */
 export const errors = {
-  unauthorized: (m = "انتهت الجلسة. سجّلي الدخول من جديد.") =>
-    new RpcError(401, "UNAUTHORIZED", m),
-  forbidden: (m = "ليست لديك صلاحية لهذا الإجراء.") => new RpcError(403, "FORBIDDEN", m),
-  notFound: (m = "العنصر غير موجود.") => new RpcError(404, "NOT_FOUND", m),
-  badRequest: (m = "بيانات غير صالحة.") => new RpcError(400, "BAD_REQUEST", m),
-  conflict: (m = "هناك عنصر بالاسم نفسه.") => new RpcError(409, "CONFLICT", m),
-  tooMany: (m = "محاولات كثيرة. حاولي بعد قليل.") => new RpcError(429, "TOO_MANY", m),
+  unauthorized: (m?: string) =>
+    new RpcError(401, "UNAUTHORIZED", m ?? tr("انتهت الجلسة. سجّلي الدخول من جديد.", "Your session has ended. Please sign in again.")),
+  forbidden: (m?: string) =>
+    new RpcError(403, "FORBIDDEN", m ?? tr("ليست لديك صلاحية لهذا الإجراء.", "You do not have permission for this.")),
+  notFound: (m?: string) => new RpcError(404, "NOT_FOUND", m ?? tr("العنصر غير موجود.", "Not found.")),
+  badRequest: (m?: string) => new RpcError(400, "BAD_REQUEST", m ?? tr("بيانات غير صالحة.", "Invalid data.")),
+  conflict: (m?: string) =>
+    new RpcError(409, "CONFLICT", m ?? tr("هناك عنصر بالاسم نفسه.", "Something with the same name already exists.")),
+  tooMany: (m?: string) =>
+    new RpcError(429, "TOO_MANY", m ?? tr("محاولات كثيرة. حاولي بعد قليل.", "Too many attempts. Try again in a moment.")),
   noDb: () =>
     new RpcError(
       503,
       "NO_DATABASE",
-      "قاعدة البيانات غير متصلة بعد. أضيفي Postgres إلى مشروع Railway."
+      tr(
+        "قاعدة البيانات غير متصلة بعد. أضيفي Postgres إلى مشروع Railway.",
+        "The database is not connected yet. Add Postgres to the Railway project."
+      )
     ),
-  server: (m = "حدث خطأ غير متوقع.") => new RpcError(500, "SERVER_ERROR", m),
+  server: (m?: string) => new RpcError(500, "SERVER_ERROR", m ?? tr("حدث خطأ غير متوقع.", "Something went wrong.")),
 };
 
 /* ------------------------------------------------------------ shared inputs */

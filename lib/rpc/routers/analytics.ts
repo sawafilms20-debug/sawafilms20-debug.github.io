@@ -19,9 +19,11 @@ import {
   pageLabel,
   placeLabel,
   sourceName,
+  unknownPlace,
   utmSourceName,
   UNKNOWN_PLACE,
   type Channel,
+  type LabelLang,
 } from "@/lib/analyticsLabels";
 
 /* Traffic.
@@ -41,7 +43,12 @@ import {
 
    `eventData` carries the shape of an interaction and never the person who
    performed it: tracking a contact submission with the visitor's name and email
-   attached writes a second, un-retained copy of personal data. */
+   attached writes a second, un-retained copy of personal data.
+
+   Labels go out in both of the dashboard's languages: the Arabic in the field
+   it always had (`label`, `k`, `channel`…) and the English beside it
+   (`labelEn`, `channelEn`…), so switching language on the screen needs no
+   refetch. Keys and the stored rows are untouched. */
 
 const rangeInput = z
   .object({
@@ -255,6 +262,17 @@ function sessionChannel(r: EntryRow): Channel {
   return channelOf(r.h, r.u, r.m);
 }
 
+/* Where a message's visit began: its campaign, else the site that sent it,
+   else direct. Messages from before the forms reported this, or from a page
+   without the tracker, are "unknown". */
+function enquirySource(r: { u: string | null; h: string | null }, lang: LabelLang): string {
+  if (r.u) return utmSourceName(r.u);
+  if (r.h === null) return unknownPlace(lang);
+  if (r.h === "") return channelLabel("direct", lang);
+  const ch = channelOf(r.h);
+  return ch === "search" || ch === "social" || ch === "email" ? sourceName(r.h) : r.h;
+}
+
 /* Old rows can still carry an href as the event name, from before clicks had
    names. Fold them into the names the tracker uses now. */
 const EVENT_KEY = `CASE
@@ -425,15 +443,21 @@ export const analyticsRouter: Router = {
       }
 
       // Older rows store English names, newer ones ISO codes: one row per country.
+      // The Arabic name stays the key; its English name rides along.
       const countrySums = new Map<string, number>();
+      const countryEn = new Map<string, string>();
       for (const r of countries) {
         const k = countryLabel(r.c);
         countrySums.set(k, (countrySums.get(k) ?? 0) + n(r.visitors));
+        if (!countryEn.has(k)) countryEn.set(k, countryLabel(r.c, "en"));
       }
       const citySums = new Map<string, number>();
+      const cityEn = new Map<string, string>();
       for (const r of cities) {
-        const k = placeLabel(r.city, countryCode(r.c) ?? r.c);
+        const country = countryCode(r.c) ?? r.c;
+        const k = placeLabel(r.city, country);
         citySums.set(k, (citySums.get(k) ?? 0) + n(r.visitors));
+        if (!cityEn.has(k)) cityEn.set(k, placeLabel(r.city, country, "en"));
       }
       const sorted = <K>(m: Map<K, number>) => [...m.entries()].sort((a, b) => b[1] - a[1]);
 
@@ -441,6 +465,7 @@ export const analyticsRouter: Router = {
         pages: pages.map((r) => ({
           path: r.p,
           label: pageLabel(r.p, titles),
+          labelEn: pageLabel(r.p, titles, "en"),
           views: n(r.views),
           visitors: n(r.visitors),
           avgSec: n(r.avgsec),
@@ -448,23 +473,29 @@ export const analyticsRouter: Router = {
         entryPages: entryPages.map((r) => ({
           path: r.p,
           label: pageLabel(r.p, titles),
+          labelEn: pageLabel(r.p, titles, "en"),
           sessions: n(r.sessions),
         })),
         channels: sorted(channelSums)
           .filter(([, v]) => v > 0)
-          .map(([k, sessions]) => ({ k, label: channelLabel(k), sessions })),
+          .map(([k, sessions]) => ({ k, label: channelLabel(k), labelEn: channelLabel(k, "en"), sessions })),
         referrers: sorted(hostSums)
           .slice(0, 10)
           .map(([host, sessions]) => ({ host, sessions })),
         countries: sorted(countrySums)
           .filter(([k]) => k !== UNKNOWN_PLACE)
           .slice(0, 12)
-          .map(([k, visitors]) => ({ k, visitors })),
+          .map(([k, visitors]) => ({ k, labelEn: countryEn.get(k) ?? k, visitors })),
         cities: sorted(citySums)
           .slice(0, 12)
-          .map(([k, visitors]) => ({ k, visitors })),
+          .map(([k, visitors]) => ({ k, labelEn: cityEn.get(k) ?? k, visitors })),
         unknownLocationVisitors: n(unknown?.n),
-        devices: devices.map((r) => ({ k: r.k, label: deviceLabel(r.k), sessions: n(r.sessions) })),
+        devices: devices.map((r) => ({
+          k: r.k,
+          label: deviceLabel(r.k),
+          labelEn: deviceLabel(r.k, "en"),
+          sessions: n(r.sessions),
+        })),
         browsers: browsers.map((r) => ({ k: r.k, sessions: n(r.sessions) })),
         os: os.map((r) => ({ k: r.k, sessions: n(r.sessions) })),
         utm: utm.map((r) => ({
@@ -529,21 +560,14 @@ export const analyticsRouter: Router = {
         ),
       ]);
 
-      // Where each message's visit began: its campaign, else the site that
-      // sent it, else direct. Messages from before the forms reported this,
-      // or from a page without the tracker, are "unknown".
+      // Where each message's visit began (see enquirySource). The Arabic
+      // name stays the key, as before; its English name rides along.
       const srcSums = new Map<string, number>();
+      const srcEn = new Map<string, string>();
       for (const r of bySource) {
-        const k = r.u
-          ? utmSourceName(r.u)
-          : r.h === null
-            ? UNKNOWN_PLACE
-            : r.h === ""
-              ? channelLabel("direct")
-              : channelOf(r.h) === "search" || channelOf(r.h) === "social" || channelOf(r.h) === "email"
-                ? sourceName(r.h)
-                : r.h;
+        const k = enquirySource(r, "ar");
         srcSums.set(k, (srcSums.get(k) ?? 0) + n(r.n));
+        if (!srcEn.has(k)) srcEn.set(k, enquirySource(r, "en"));
       }
 
       return {
@@ -556,10 +580,16 @@ export const analyticsRouter: Router = {
           replied: n(funnel?.replied),
           signups: n(funnel?.signups),
         },
-        events: events.map((r) => ({ k: r.k, label: eventLabel(r.k), n: n(r.n), people: n(r.people) })),
+        events: events.map((r) => ({
+          k: r.k,
+          label: eventLabel(r.k),
+          labelEn: eventLabel(r.k, "en"),
+          n: n(r.n),
+          people: n(r.people),
+        })),
         enquiriesBySource: [...srcSums.entries()]
           .sort((a, b) => b[1] - a[1])
-          .map(([k, v]) => ({ k, n: v })),
+          .map(([k, v]) => ({ k, labelEn: srcEn.get(k) ?? k, n: v })),
       };
     },
   }),
@@ -582,7 +612,12 @@ export const analyticsRouter: Router = {
          SELECT p, count(*) AS visitors FROM cur GROUP BY p ORDER BY 2 DESC`
       );
       const titles = rows.some((r) => blogSlug(r.p)) ? await titlesBySlug() : new Map<string, string>();
-      const pages = rows.map((r) => ({ path: r.p, label: pageLabel(r.p, titles), visitors: n(r.visitors) }));
+      const pages = rows.map((r) => ({
+        path: r.p,
+        label: pageLabel(r.p, titles),
+        labelEn: pageLabel(r.p, titles, "en"),
+        visitors: n(r.visitors),
+      }));
       return { now: pages.reduce((s, r) => s + r.visitors, 0), pages: pages.slice(0, 8) };
     },
   }),
@@ -665,20 +700,25 @@ export const analyticsRouter: Router = {
         items: rows.map((r) => {
           const entry = normPath(r.path);
           const span = Math.round((new Date(r.last).getTime() - new Date(r.started).getTime()) / 1000);
-          const loc = placeLabel(r.city, r.country);
+          const channel = sessionChannel(r);
+          const device = r.device || "unknown";
           return {
             sessionId: r.session_id,
             startedAt: iso(r.started),
             entryPage: entry,
             entryLabel: pageLabel(entry, titles),
-            channel: channelLabel(sessionChannel(r)),
+            entryLabelEn: pageLabel(entry, titles, "en"),
+            channel: channelLabel(channel),
+            channelEn: channelLabel(channel, "en"),
             referrer: r.h && !isSelfHost(r.h) ? canonicalHost(r.h) : null,
             pages: n(r.pv),
             durationSec: Math.max(n(r.secs), Math.min(span, 4 * 3600)),
-            device: deviceLabel(r.device || "unknown"),
+            device: deviceLabel(device),
+            deviceEn: deviceLabel(device, "en"),
             browser: r.browser || "Other",
             os: r.os || "Other",
-            location: loc,
+            location: placeLabel(r.city, r.country),
+            locationEn: placeLabel(r.city, r.country, "en"),
             converted: !!r.converted,
           };
         }),
@@ -746,15 +786,4 @@ export const analyticsRouter: Router = {
     },
   }),
 
-  summary: adminProcedure({
-    input: z.object({}).optional(),
-    handler: async () => {
-      const row = await one<{ views: string; visitors: string }>(
-        `SELECT count(*) FILTER (WHERE type='pageview')::text AS views,
-                count(DISTINCT visitor_id) FILTER (WHERE type='pageview')::text AS visitors
-           FROM events WHERE ts > now() - interval '30 days'`
-      );
-      return { views: Number(row?.views || 0), visitors: Number(row?.visitors || 0) };
-    },
-  }),
 };

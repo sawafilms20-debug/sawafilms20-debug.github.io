@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { t, useLang } from "./i18n";
 
 /* A writing box for the handful of site strings that carry formatting.
 
@@ -78,6 +79,7 @@ export function RichText({
   emphasis: Emphasis;
   ariaLabel: string;
 }) {
+  useLang();
   const ref = useRef<HTMLDivElement>(null);
   // The box is uncontrolled once it has focus: rewriting innerHTML on every
   // keystroke would drop the caret to the start of the line on every letter.
@@ -147,11 +149,16 @@ export function RichText({
           className="adm-rt-btn"
           onMouseDown={(e) => e.preventDefault()} // keep the selection alive
           onClick={toggleEmphasis}
-          title="لون الكلمة المحددة بالذهبي، أو أزل اللون عنها"
+          title={t(
+            "لون الكلمة المحددة بالذهبي، أو أزل اللون عنها",
+            "Make the selected word gold, or take the gold off it"
+          )}
         >
-          تمييز
+          {t("تمييز", "Highlight")}
         </button>
-        <span className="adm-rt-tip">حددي كلمة ثم «تمييز» · Enter لسطر جديد</span>
+        <span className="adm-rt-tip">
+          {t("حددي كلمة ثم «تمييز» · Enter لسطر جديد", "Select a word, then “Highlight” · Enter for a new line")}
+        </span>
       </div>
       <div
         ref={ref}
