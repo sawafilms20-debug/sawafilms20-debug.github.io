@@ -471,13 +471,26 @@ function AddUserStep({ status, toast, change = false }: { status: Status; toast:
           {t(".", ".")}
         </p>
       ) : (
-        <p className="gg-how">
-          {t("في Search Console: ", "In Search Console: ")}
-          <span className="gg-path">Settings → Users and permissions → Add user</span>
-          {t("، الصقي البريد، واختاري ", ", paste the address and choose ")}
-          <span className="gg-path">Permission: Full</span>
-          {t(".", ".")}
-        </p>
+        <>
+          <p className="gg-how">
+            {t("في Search Console: ", "In Search Console: ")}
+            <span className="gg-path">Settings → Users and permissions → Add user</span>
+            {t("، الصقي البريد، واختاري ", ", paste the address and choose ")}
+            <span className="gg-path">Permission: Full</span>
+            {t(".", ".")}
+          </p>
+          <p className="gg-fine">
+            {t(
+              "إن ردّ Search Console بعبارة ",
+              "If Search Console answers "
+            )}
+            <span className="gg-path">email not found</span>
+            {t(
+              " فهو تأخير من جوجل مع حسابات الخدمة الجديدة: أعيدي المحاولة بعد ساعات. وبعد الإضافة تتحقق اللوحة من ذلك وحدها بانتظام.",
+              ", that is Google being slow with new service accounts: try again a few hours later. Once it is added, the dashboard checks for it by itself, regularly."
+            )}
+          </p>
+        </>
       )}
       <div className="gg-step-act">
         <External href={status.usersUrl} className="btn btn-gold">
@@ -1341,9 +1354,28 @@ function NoticesPanel({ status }: { status: Status }) {
 /* ------------------------------------------------------------------ root */
 
 export default function GooglePanel({ toast, confirm, role }: Pick<SectionProps, "toast" | "confirm" | "role">) {
-  useLang();
+  const lang = useLang();
   const [status, setStatus] = useState<Slot<Status>>({ state: "loading" });
   const [reload, setReload] = useState(0);
+
+  // The problem message comes written in the language the status was asked
+  // in. When she switches language, ask again quietly, keeping the screen as
+  // it is meanwhile, so an Arabic sentence is not left in an English page.
+  const askedIn = useRef(lang);
+  useEffect(() => {
+    if (askedIn.current === lang) return;
+    askedIn.current = lang;
+    let cancelled = false;
+    rpc.google.status<Status>().then(
+      (d) => {
+        if (!cancelled) setStatus({ state: "ready", data: d });
+      },
+      () => {}
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [lang]);
 
   useEffect(() => {
     let cancelled = false;

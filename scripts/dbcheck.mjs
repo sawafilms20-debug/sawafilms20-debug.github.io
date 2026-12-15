@@ -1943,6 +1943,38 @@ await check("Google turning the API off or dropping the access shows the fix, no
   assert(/Search Console/.test(msg) && /Full/.test(msg), `report without access should explain the fix, got: ${msg}`);
 });
 
+await check("a saved key that cannot see the site yet is asked about again on its own, hourly after a day", async () => {
+  const { recheckWaitingLink } = await import("../lib/google.ts");
+  // The test above has just asked: too soon to ask again.
+  let before = fake.calls.length;
+  assert((await recheckWaitingLink()) === false && fake.calls.length === before, "asked Google again within ten minutes");
+  // Eleven minutes on, in the first day: asked again, and still not let in.
+  assert((await recheckWaitingLink(Date.now() + 11 * 60_000)) === true, "did not ask again after eleven minutes");
+  let s = await call("google.status");
+  assert(s.problem === "no_property" && s.connected === false, show(s));
+  // Two days after the key was saved: hourly, so half an hour is too soon.
+  await rdb.query(`UPDATE google_link SET "connectedAt" = now() - interval '2 days', "checkedAt" = now() - interval '30 minutes'`);
+  before = fake.calls.length;
+  assert((await recheckWaitingLink()) === false && fake.calls.length === before, "asked again within the hour, two days on");
+  // Search Console lets the account in: the next check connects the dashboard with nobody pressing anything.
+  await rdb.query(`UPDATE google_link SET "checkedAt" = now() - interval '61 minutes'`);
+  fake.sites = [{ siteUrl: "https://raheeqkanjo.com/", permissionLevel: "siteFullUser" }];
+  assert((await recheckWaitingLink()) === true, "did not ask again after an hour");
+  s = await call("google.status");
+  assert(s.connected === true && s.siteUrl === "https://raheeqkanjo.com/" && s.problem === null, show(s));
+  // Working: nothing to ask, however long it has been.
+  assert((await recheckWaitingLink(Date.now() + 3 * 3600_000)) === false, "asked again about a working connection");
+  // Restricted: asked again, and an upgrade to Full is picked up.
+  await rdb.query(`UPDATE google_link SET problem = 'restricted', permission = 'siteRestrictedUser', "connectedAt" = now(), "checkedAt" = now() - interval '11 minutes'`);
+  assert((await recheckWaitingLink()) === true, "did not ask again about a Restricted account");
+  s = await call("google.status");
+  assert(s.connected === true && s.problem === null && s.canSubmit === true, show(s));
+  // A key Google refused is left alone: only a new key fixes that.
+  await rdb.query(`UPDATE google_link SET problem = 'key_refused', "siteUrl" = NULL, permission = NULL, "checkedAt" = now() - interval '3 hours'`);
+  before = fake.calls.length;
+  assert((await recheckWaitingLink()) === false && fake.calls.length === before, "kept asking about a refused key");
+});
+
 await check("google.disconnect deletes the key and everything kept from Google", async () => {
   const s = await call("google.disconnect");
   assert(s.linked === false, show(s));

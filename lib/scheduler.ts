@@ -1,8 +1,9 @@
 /* The scheduler behind instrumentation.ts: publishes articles whose scheduled
-   time has come, and sends the search-engine notices that are due (a publish
+   time has come, sends the search-engine notices that are due (a publish
    redeploys this server, so the one that queued a notice is often gone by the
-   time it is due; see lib/searchPing.ts). Loaded only in the Node.js runtime
-   (see instrumentation.ts).
+   time it is due; see lib/searchPing.ts), and asks Google again about a saved
+   Search Console key that cannot see the site yet (see lib/google.ts). Loaded
+   only in the Node.js runtime (see instrumentation.ts).
 
    Off unless both the database and the GitHub token are configured, never
    during `next build`, and never under `next dev`: a laptop with the real token
@@ -31,6 +32,7 @@ export async function startScheduler() {
 
   const { autoPublishDue } = await import("./publish");
   const { sendDueNotices } = await import("./searchPing");
+  const { recheckWaitingLink } = await import("./google");
   const { recordError } = await import("./errorLog");
 
   let running = false;
@@ -63,6 +65,17 @@ export async function startScheduler() {
             "search-ping"
           );
         }
+      }
+      // A saved Google key still waiting for access links itself once Search
+      // Console lets the account in (see lib/google.ts).
+      try {
+        await recheckWaitingLink();
+      } catch (e) {
+        await recordError(
+          `Google connection check failed: ${e instanceof Error ? e.message : String(e)}`,
+          e instanceof Error ? e.stack : undefined,
+          "google"
+        );
       }
     } finally {
       running = false;

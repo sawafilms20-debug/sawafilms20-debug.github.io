@@ -421,6 +421,29 @@ export async function checkLink(): Promise<LinkRow | null> {
   return getLink();
 }
 
+/* A saved key that cannot do its job yet is asked about again by the
+   scheduler, so the dashboard links itself once Google lets the account in and
+   nobody has to come back to press «تحقّقي الآن». Search Console has been slow
+   to accept new service accounts in Add user (since April 2026 it answers
+   "email not found" for hours, sometimes days).
+
+   Every 10 minutes in the first day after the key was saved, then hourly. A
+   key Google refused is left alone: only a new key fixes that. */
+const DEAD_KEY: ProblemKind[] = ["bad_key", "oauth_client", "key_refused"];
+const MINUTE = 60_000;
+
+/** Returns whether it asked Google. */
+export async function recheckWaitingLink(now = Date.now()): Promise<boolean> {
+  const row = await getLink();
+  if (!row || (row.problem && DEAD_KEY.includes(row.problem))) return false;
+  if (row.siteUrl && row.problem !== "restricted") return false;
+  const sinceSaved = now - new Date(row.connectedAt).getTime();
+  const every = sinceSaved < 24 * 60 * MINUTE ? 10 * MINUTE : 60 * MINUTE;
+  if (row.checkedAt && now - new Date(row.checkedAt).getTime() < every) return false;
+  await checkLink();
+  return true;
+}
+
 /* ------------------------------------------------------------------ cache */
 
 export async function cacheGet<T>(key: string): Promise<{ payload: T; fetchedAt: string } | null> {
