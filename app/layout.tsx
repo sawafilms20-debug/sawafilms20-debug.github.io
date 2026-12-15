@@ -36,8 +36,13 @@ export const metadata: Metadata = {
       "أعمل مع الخبراء العرب على تحويل معرفتهم وتجاربهم وآرائهم إلى محتوى يحمل صوتهم: على LinkedIn، في مدونات المواقع، وفي سكريبتات الفيديو.",
     images: [{ url: "/og-image.jpg", width: 1200, height: 630, alt: "شعار رحيق كنجو وعبارة: كاتبة محتوى تسويقي مختصة باستراتيجيات المحتوى للخبراء العرب", type: "image/jpeg" }],
   },
+  /* favicon.ico first: Google's favicon crawler and older tools ask for it
+     by name, and it answered 404 before. 48px is the size Google wants. */
   icons: {
-    icon: "/icon.svg?v=3",
+    icon: [
+      { url: "/favicon.ico", sizes: "48x48" },
+      { url: "/icon.svg?v=3", type: "image/svg+xml" },
+    ],
     apple: "/apple-touch-icon.png?v=3",
   },
   appleWebApp: { title: "رحيق كنجو", capable: false },

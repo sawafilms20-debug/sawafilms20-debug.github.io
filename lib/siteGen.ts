@@ -23,6 +23,9 @@ export type Post = {
   cover?: string;
   body: string;
   status?: string;
+  /** YYYY-MM-DD the article's words last changed after it went out. Google
+   *  reads it as dateModified and the sitemap's lastmod. Absent: unchanged. */
+  updated?: string;
   /** Already-rendered article HTML. Set only by scripts/regen-blog.mjs, which
    *  rebuilds the published pages from their own HTML when the database that
    *  holds the Markdown is out of reach; the publish path never sets it. */
@@ -94,8 +97,10 @@ function shell(o: {
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
 ${o.shell.cssHrefs.map((href) => `<link rel="stylesheet" href="${href}"/>`).join("\n")}
 <link rel="stylesheet" href="/site-extra.css"/>
+<link rel="icon" href="/favicon.ico" sizes="48x48"/>
 <link rel="icon" href="/icon.svg?v=3" type="image/svg+xml" sizes="any"/>
 <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=3"/>
+<link rel="manifest" href="/site.webmanifest"/>
 <meta name="apple-mobile-web-app-title" content="${BRAND}"/>
 <meta name="theme-color" content="#f7f2e9"/>
 <link rel="alternate" type="application/rss+xml" title="${BRAND}" href="/rss.xml"/>
@@ -185,7 +190,7 @@ export function renderPostPage(p: Post, sh: Shell, related: Post[] = []) {
       description: desc,
       image,
       datePublished: p.date,
-      dateModified: p.date,
+      dateModified: lastChange(p),
       inLanguage: p.lang,
       wordCount: words,
       mainEntityOfPage: { "@id": `${url}#webpage` },
@@ -215,6 +220,7 @@ ${p.cover ? "" : `<meta property="og:image:width" content="1200"/>
 `}<meta property="og:image:alt" content="${esc(p.cover ? p.title : OG_ALT)}"/>
 <meta property="og:locale" content="${p.lang === "en" ? "en_US" : "ar_AR"}"/>
 <meta property="article:published_time" content="${esc(p.date)}"/>
+<meta property="article:modified_time" content="${esc(lastChange(p))}"/>
 <meta name="twitter:card" content="summary_large_image"/>
 <meta name="twitter:title" content="${esc(p.title)}"/>
 <meta name="twitter:description" content="${esc(desc)}"/>
@@ -351,10 +357,19 @@ ${posts.length ? cards : "<p class='page-lead'>لا توجد مقالات بعد
   return shell({ lang: "ar", head, body, shell: sh });
 }
 
-/* Newest publish date among the posts, as YYYY-MM-DD ("" when there are none). */
+/** The day a post last changed: its edit date when it has one, else the day
+ *  it went out. */
+export function lastChange(p: Post): string {
+  const pub = (p.date || "").slice(0, 10);
+  const upd = (p.updated || "").slice(0, 10);
+  return upd > pub ? upd : pub;
+}
+
+/* The latest day any post went out or was edited, as YYYY-MM-DD ("" when
+   there are none). */
 function newestPostDate(posts: Post[]) {
   return posts.reduce((d, p) => {
-    const day = (p.date || "").slice(0, 10);
+    const day = lastChange(p);
     return day > d ? day : d;
   }, "");
 }
@@ -362,8 +377,9 @@ function newestPostDate(posts: Post[]) {
 /* Only indexable URLs belong here: /recommend, /admin, /blog/p and the 404 page
    are noindex and stay out. Every <loc> uses the trailing-slash form the pages
    declare as canonical. Google uses <lastmod> only when it is accurate, so a URL
-   gets one only when a real date is known: a post's publish date, and for the
-   blog index the newest post it lists. The static pages carry none rather than
+   gets one only when a real date is known: the day a post's words last
+   changed (its publish date until it is edited), and for the blog index the
+   newest of those. The static pages carry none rather than
    an invented one. */
 export function renderSitemap(posts: Post[]) {
   const newest = newestPostDate(posts);
@@ -378,7 +394,7 @@ export function renderSitemap(posts: Post[]) {
     ...posts.map((p) => ({
       loc: `${SITE}/blog/${p.slug}/`,
       pri: "0.7",
-      lastmod: (p.date || "").slice(0, 10) || undefined,
+      lastmod: lastChange(p) || undefined,
     })),
   ];
   return `<?xml version="1.0" encoding="UTF-8"?>

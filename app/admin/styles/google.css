@@ -1,0 +1,199 @@
+/* «ما يراه جوجل» — Google Search Console inside «ظهورك في جوجل»
+   (sections/GooglePanel.tsx). It builds on .adm-panel and the .an- pieces of
+   analytics.css; only what those lack lives here, under .gg-.
+   Semantic colours follow the house rules: good #2f5e1f · bad #a3352f. */
+
+.seo-tabs{margin-bottom:16px;display:flex}
+.seo-tabs .adm-segmented{max-width:100%;overflow-x:auto;scrollbar-width:none}
+.seo-tabs .adm-segmented::-webkit-scrollbar{display:none}
+.seo-tabs .adm-segmented button{white-space:nowrap}
+
+.gg-root{display:block}
+.gg-lede{margin:0;font-size:14px;line-height:1.95;color:var(--ink);max-width:72ch}
+.gg-fine{margin:12px 0 0;font-size:12.5px;line-height:1.85;color:var(--muted)}
+.gg-good{color:#2f5e1f}
+.gg-warn{color:var(--gold-text)}
+.gg-bad{color:#a3352f}
+
+/* ---------- not connected ---------- */
+.gg-hero h2{font-family:var(--font-messiri),serif;font-size:clamp(20px,2.2vw,24px);color:var(--espresso);margin:0 0 8px;line-height:1.45}
+.gg-gets{list-style:none;margin:16px 0 0;padding:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.gg-gets li{
+  background:var(--ivory);border:1px solid var(--line);border-radius:14px;padding:14px 16px;
+  font-size:13.5px;line-height:1.85;color:var(--muted);
+}
+.gg-gets b{display:block;font-family:var(--font-messiri),serif;font-size:15.5px;font-weight:700;color:var(--espresso);margin-bottom:3px}
+@media(max-width:860px){.gg-gets{grid-template-columns:minmax(0,1fr)}}
+
+.gg-steps{list-style:none;margin:0;padding:0;counter-reset:gg}
+.gg-step{
+  counter-increment:gg;display:grid;grid-template-columns:32px minmax(0,1fr);column-gap:14px;row-gap:4px;
+  padding:16px 0;border-bottom:1px solid var(--line);
+}
+.gg-step:first-child{padding-top:2px}
+.gg-step:last-child{border-bottom:none;padding-bottom:2px}
+.gg-step::before{
+  content:counter(gg);grid-column:1;grid-row:1 / span 4;align-self:start;
+  width:30px;height:30px;border-radius:50%;display:grid;place-items:center;
+  font-size:13.5px;font-weight:800;font-variant-numeric:tabular-nums;
+  color:var(--gold-text);background:var(--sand);border:1px solid var(--gold-soft);
+}
+.gg-step.is-now::before{background:var(--espresso);border-color:var(--espresso);color:#fffdf8}
+.gg-step > *{grid-column:2;min-width:0}
+.gg-step h3{margin:3px 0 0;font-size:15px;font-weight:700;color:var(--espresso);line-height:1.6}
+.gg-step p{margin:0;font-size:13.5px;line-height:1.9;color:var(--muted)}
+.gg-step-act{margin-top:2px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.gg-step-act .adm-link{padding-inline:0}
+.gg-step .gg-upload{margin-top:8px}
+.gg-path{
+  display:inline-block;direction:ltr;unicode-bidi:isolate;font-size:12.5px;font-weight:600;color:var(--espresso);
+  background:var(--ivory);border:1px solid var(--line);border-radius:6px;padding:0 7px;line-height:1.75;
+}
+.gg-how{margin:10px 0 0;font-size:13.5px;line-height:2;color:var(--ink)}
+
+/* the address to add in Search Console */
+.gg-email{
+  display:flex;align-items:center;gap:10px;flex-wrap:wrap;
+  background:var(--ivory);border:1px dashed var(--gold-soft);border-radius:12px;padding:8px 8px 8px 14px;
+}
+html[dir="rtl"] .gg-email{padding:8px 14px 8px 8px}
+.gg-email code{
+  flex:1 1 240px;min-width:0;direction:ltr;text-align:left;font-size:13px;font-weight:600;color:var(--espresso);
+  overflow-wrap:anywhere;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
+}
+
+/* key upload */
+.gg-drop{
+  display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:16px 18px;
+  background:var(--ivory);border:1.5px dashed var(--gold-soft);border-radius:14px;
+  transition:background-color .15s ease-out,border-color .15s ease-out;
+}
+.gg-drop.is-over{background:var(--sand);border-color:var(--gold-deep)}
+.gg-drop-text{flex:1 1 220px;min-width:0}
+.gg-drop-title{margin:0;font-size:14.5px;font-weight:700;color:var(--espresso)}
+.gg-drop-sub{margin:2px 0 0;font-size:12.5px;line-height:1.7;color:var(--muted)}
+.gg-upload > .adm-link{margin-top:6px;padding-inline:0}
+.gg-paste{margin-top:6px;display:grid;gap:8px}
+.gg-paste textarea{
+  width:100%;box-sizing:border-box;resize:vertical;min-height:110px;
+  font:12.5px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink);
+  background:var(--paper);border:1px solid var(--line);border-radius:10px;padding:10px 12px;
+}
+.gg-paste textarea:focus{border-color:var(--gold-soft);outline:none}
+.gg-replace{margin-top:14px}
+
+/* a problem with the connection, and the fix */
+.gg-problem{
+  margin:0 0 14px;padding:12px 15px;border-radius:12px;font-size:13.5px;line-height:1.9;
+  background:#fdf6e5;border:1px solid var(--gold-soft);color:var(--gold-text);
+}
+.gg-problem p{margin:0 0 10px}
+.gg-problem.is-bad{background:#fdf3f3;border-color:#f0cfcf;color:#a3352f}
+.gg-problem-inline{margin:14px 0 0}
+.gg-actions-foot{margin-top:16px}
+
+/* ---------- connected ---------- */
+.gg-status{display:flex;align-items:center;justify-content:space-between;gap:14px 20px;flex-wrap:wrap}
+.gg-status-main{display:flex;align-items:flex-start;gap:12px;min-width:0;flex:1 1 320px}
+.gg-dot{
+  flex:0 0 10px;width:10px;height:10px;margin-top:9px;border-radius:50%;
+  background:#3f8a2a;box-shadow:0 0 0 4px #e5f1df;
+}
+.gg-dot.is-warn{background:#c79a3b;box-shadow:0 0 0 4px #f6ecd5}
+.gg-status h2{margin:0;font-family:var(--font-messiri),serif;font-size:18px;line-height:1.5;color:var(--espresso)}
+.gg-status-sub{margin:2px 0 0;font-size:13px;line-height:1.8;color:var(--muted);overflow-wrap:anywhere}
+.gg-actions{display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap}
+
+.gg-more{margin-top:14px;padding-top:10px;border-top:1px solid var(--line)}
+.gg-more > summary{
+  display:inline-flex;align-items:center;gap:6px;cursor:pointer;list-style:none;
+  font-size:13px;font-weight:700;color:var(--gold-text);padding:4px 0;border-radius:8px;
+}
+.gg-more > summary::-webkit-details-marker{display:none}
+.gg-more > summary::after{content:"▾";font-size:10px;transition:transform .15s ease-out}
+.gg-more[open] > summary::after{transform:rotate(180deg)}
+.gg-kv{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:7px 20px;margin:12px 0 14px;font-size:13.5px}
+.gg-kv dt{color:var(--muted);font-weight:600}
+.gg-kv dd{margin:0;color:var(--ink);overflow-wrap:anywhere}
+html[dir="rtl"] .gg-kv dd[dir="ltr"]{text-align:right}
+.gg-kv.is-fine{font-size:12px;margin:14px 0 0;gap:4px 16px}
+.gg-kv.is-fine dd{color:var(--muted)}
+.gg-kv.is-fine:empty{display:none}
+@media(max-width:520px){.gg-kv{grid-template-columns:minmax(0,1fr);gap:2px}.gg-kv dd{margin-bottom:8px}}
+
+/* Two panels side by side only when each gets 420px: a four-column table in
+   half of a laptop's content area cuts its last column off. */
+.gg-pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:18px;margin-bottom:18px}
+.gg-pair > .adm-panel{margin-bottom:0;min-width:0}
+
+/* A path or a Latin-script search under an Arabic one keeps its characters in
+   order (dir) and still lines up with the page's start edge, like the rows
+   around it. */
+html[dir="rtl"] .gg-root .an-cell-title[dir],html[dir="rtl"] .gg-root .an-cell-sub[dir]{text-align:right}
+html[dir="ltr"] .gg-root .an-cell-title[dir],html[dir="ltr"] .gg-root .an-cell-sub[dir]{text-align:left}
+
+/* index table */
+.gg-index td{vertical-align:top}
+.gg-index .adm-chip{display:inline-block}
+.gg-cover{display:block;margin-top:5px;font-size:12px;line-height:1.6;color:var(--muted);min-width:150px}
+.gg-cover-link{display:inline-block;margin-top:3px;font-size:12px;font-weight:700;color:var(--gold-text);text-decoration:none}
+.gg-cover-link:hover{color:var(--espresso);text-decoration:underline}
+.gg-rich{display:flex;flex-wrap:wrap;gap:4px;min-width:120px}
+.gg-tag{
+  font-size:11px;font-weight:700;white-space:nowrap;border-radius:6px;padding:2px 7px;
+  background:var(--ivory);border:1px solid var(--line);color:var(--muted);
+}
+
+/* The searches and pages tables fit a phone without sideways scrolling: the
+   wording column gives up its desktop minimum and the cells their extra room. */
+@media(max-width:640px){
+  .gg-pair .an-cell-main{min-width:0}
+  .gg-pair .an-table th,.gg-pair .an-table td{padding-inline:6px}
+  .gg-pair .an-table th:first-child,.gg-pair .an-table td:first-child{padding-inline-start:2px}
+}
+
+/* On a phone each page becomes a small card: the four columns do not fit, and
+   a sideways-scrolling table cuts Google's status sentence off mid-word. */
+@media(max-width:640px){
+  .gg-index thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+  .gg-index,.gg-index tbody,.gg-index tr,.gg-index td{display:block}
+  .gg-index tr{padding:12px 0;border-bottom:1px solid var(--line)}
+  .gg-index tbody tr:last-child{border-bottom:none}
+  .gg-index td,.gg-index tbody tr:last-child td{border-bottom:none;padding:3px 0}
+  .gg-index tbody tr:hover td{background:none}
+  .gg-index td.an-cell-main{padding-bottom:6px}
+  .gg-index td[data-label]{display:grid;grid-template-columns:104px minmax(0,1fr);gap:10px;align-items:start;white-space:normal}
+  .gg-index td[data-label]::before{content:attr(data-label);font-size:11.5px;font-weight:700;color:var(--muted);line-height:1.5;padding-top:3px}
+  .gg-cover,.gg-rich{min-width:0}
+}
+
+/* sitemap facts */
+.gg-facts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:0}
+.gg-facts > div{min-width:0;background:var(--ivory);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.gg-facts dt{margin:0;font-size:12px;font-weight:700;color:var(--muted)}
+.gg-facts dd{margin:4px 0 0;font-size:15px;font-weight:700;color:var(--espresso);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.gg-facts dd.gg-good{color:#2f5e1f}
+.gg-facts dd.gg-bad{color:#a3352f}
+@media(max-width:900px){.gg-facts{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* notices to search engines */
+.gg-root .gg-lede + .gg-pings,.gg-root .gg-lede + .an-empty{margin-top:12px}
+.gg-pings{list-style:none;margin:0;padding:0}
+.gg-pings li{
+  display:grid;grid-template-columns:18px minmax(0,1fr) auto;column-gap:10px;row-gap:2px;align-items:baseline;
+  padding:10px 2px;border-bottom:1px solid var(--line);font-size:13.5px;
+}
+.gg-pings li:last-child{border-bottom:none}
+.gg-ping-ok{color:#2f5e1f;font-weight:800}
+.gg-ping-bad{color:#a3352f;font-weight:800}
+.gg-ping-what{color:var(--espresso);font-weight:600;min-width:0}
+.gg-ping-when{font-size:12.5px;color:var(--muted);white-space:nowrap}
+.gg-ping-detail{grid-column:2 / -1;font-size:12px;line-height:1.7;color:#a3352f;overflow-wrap:anywhere}
+
+@media(max-width:600px){
+  .gg-status .gg-actions{width:100%}
+  .gg-drop .btn{width:100%;justify-content:center}
+}
+@media(prefers-reduced-motion:reduce){
+  .gg-drop,.gg-more > summary::after{transition:none}
+}

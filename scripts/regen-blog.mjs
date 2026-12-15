@@ -9,8 +9,8 @@
  * the authoritative copy here: it is what the last publish wrote from the
  * database.
  *
- * What it reads back from each page: title, description, date, language,
- * tags, cover and the article body. The body is cut between the markers the
+ * What it reads back from each page: title, description, date, last-edit
+ * date, language, tags, cover and the article body. The body is cut between the markers the
  * template now writes (<!--rk:body--> … <!--/rk:body-->), or, on a page
  * written by an older template, between the prose div and the CTA after it.
  *
@@ -82,10 +82,14 @@ function readPost(slug) {
   const lang = attr(html, /<div class="prose"[^>]*\blang="(ar|en)"/) === "en" ? "en" : "ar";
   const tags = [...head.matchAll(/<span class="tag">([\s\S]*?)<\/span>/g)].map((m) => decode(m[1]));
   const cover = attr(html, /<img class="article-cover" src="([^"]*)"/) || undefined;
+  // The last real edit, kept only when it is later than the publish day: the
+  // template writes the publish day itself into this tag when there is none.
+  const modified = attr(html, /<meta property="article:modified_time" content="([^"]*)"/).slice(0, 10);
   return {
     slug,
     title,
     date: date.slice(0, 10),
+    updated: /^\d{4}-\d{2}-\d{2}$/.test(modified) && modified > date.slice(0, 10) ? modified : undefined,
     lang,
     excerpt: attr(html, /<meta name="description" content="([^"]*)"/),
     tags,

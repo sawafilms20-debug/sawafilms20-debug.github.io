@@ -61,6 +61,24 @@ export async function listDir(
   return Array.isArray(items) ? items : [];
 }
 
+/** The files one commit changed, so the search engines can be told exactly
+ *  which pages moved. GitHub pages the list; a publish touches a few dozen. */
+export async function commitFiles(
+  token: string,
+  sha: string
+): Promise<{ filename: string; status: string }[]> {
+  const out: { filename: string; status: string }[] = [];
+  for (let page = 1; page <= 30; page++) {
+    const r = await json<{ files?: { filename: string; status: string }[] }>(
+      await fetch(`${API}/commits/${sha}?per_page=100&page=${page}`, { headers: headers(token) })
+    );
+    const files = r.files ?? [];
+    out.push(...files.map((f) => ({ filename: f.filename, status: f.status })));
+    if (files.length < 100) break;
+  }
+  return out;
+}
+
 /** Commits every entry at once and moves the branch. Returns the commit sha. */
 export async function commitTree(
   token: string,

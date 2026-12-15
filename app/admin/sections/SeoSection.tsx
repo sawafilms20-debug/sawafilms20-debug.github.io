@@ -12,11 +12,14 @@ import {
   LoadError,
   Loading,
   SaveBar,
+  Segmented,
   Toggle,
   confirmDiscard,
   formatDate,
+  hasUnsavedChanges,
   useUnsavedChanges,
 } from "../ui";
+import GooglePanel from "./GooglePanel";
 
 type SeoRow = {
   id: number;
@@ -78,7 +81,46 @@ const charCount = (s: string) => Array.from(s.trim()).length;
 
 const orNull = (s: string) => (s.trim() ? s.trim() : null);
 
-export default function SeoSection({ toast, confirm, onCountsChanged }: SectionProps) {
+/* «ظهورك في جوجل» has two sides: what Google itself reports about the site
+   (GooglePanel), and the titles and descriptions she writes for it (the
+   editor below). Google's side opens first: it is the one that changes on
+   its own. */
+type Tab = "google" | "meta";
+
+export default function SeoSection(props: SectionProps) {
+  useLang();
+  const [tab, setTab] = useState<Tab>(props.intent === "meta" ? "meta" : "google");
+
+  const pickTab = async (next: Tab) => {
+    if (next === tab) return;
+    // Leaving the editor unmounts it; its typing would go with it.
+    if (tab === "meta" && hasUnsavedChanges() && !(await confirmDiscard(props.confirm))) return;
+    setTab(next);
+  };
+
+  return (
+    <>
+      <div className="seo-tabs">
+        <Segmented<Tab>
+          value={tab}
+          onChange={(v) => void pickTab(v)}
+          ariaLabel={t("ظهورك في جوجل", "SEO")}
+          options={[
+            { value: "google", label: t("ما يراه جوجل", "What Google sees") },
+            { value: "meta", label: t("العناوين والأوصاف", "Titles and descriptions") },
+          ]}
+        />
+      </div>
+      {tab === "google" ? (
+        <GooglePanel toast={props.toast} confirm={props.confirm} role={props.role} />
+      ) : (
+        <SeoEditor {...props} />
+      )}
+    </>
+  );
+}
+
+function SeoEditor({ toast, confirm, onCountsChanged }: SectionProps) {
   useLang();
   const [pages, setPages] = useState<SeoPage[]>([]);
   const [loading, setLoading] = useState(true);

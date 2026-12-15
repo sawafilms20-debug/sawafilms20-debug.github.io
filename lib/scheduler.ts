@@ -1,5 +1,8 @@
 /* The scheduler behind instrumentation.ts: publishes articles whose scheduled
-   time has come. Loaded only in the Node.js runtime (see instrumentation.ts).
+   time has come, and sends the search-engine notices that are due (a publish
+   redeploys this server, so the one that queued a notice is often gone by the
+   time it is due; see lib/searchPing.ts). Loaded only in the Node.js runtime
+   (see instrumentation.ts).
 
    Off unless both the database and the GitHub token are configured, never
    during `next build`, and never under `next dev`: a laptop with the real token
@@ -27,23 +30,40 @@ export async function startScheduler() {
   globalThis._rkSchedulerStarted = true;
 
   const { autoPublishDue } = await import("./publish");
+  const { sendDueNotices } = await import("./searchPing");
   const { recordError } = await import("./errorLog");
 
   let running = false;
   let pausedUntil = 0;
 
   const tick = async () => {
-    if (running || Date.now() < pausedUntil) return;
+    if (running) return;
     running = true;
     try {
-      await autoPublishDue();
-    } catch (e) {
-      pausedUntil = Date.now() + BACKOFF_MS;
-      await recordError(
-        `النشر التلقائي للمقالات المجدولة تعذّر: ${e instanceof Error ? e.message : String(e)}`,
-        e instanceof Error ? e.stack : undefined,
-        "scheduler"
-      );
+      if (Date.now() >= pausedUntil) {
+        try {
+          await autoPublishDue();
+        } catch (e) {
+          pausedUntil = Date.now() + BACKOFF_MS;
+          await recordError(
+            `النشر التلقائي للمقالات المجدولة تعذّر: ${e instanceof Error ? e.message : String(e)}`,
+            e instanceof Error ? e.stack : undefined,
+            "scheduler"
+          );
+        }
+      }
+      // Not held back by a failing publish: these are for pages already out.
+      if (process.env.RK_SEARCH_PING !== "off") {
+        try {
+          await sendDueNotices();
+        } catch (e) {
+          await recordError(
+            `Search engine notice failed: ${e instanceof Error ? e.message : String(e)}`,
+            e instanceof Error ? e.stack : undefined,
+            "search-ping"
+          );
+        }
+      }
     } finally {
       running = false;
     }

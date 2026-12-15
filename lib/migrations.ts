@@ -683,4 +683,83 @@ export const MIGRATIONS: Migration[] = [
       ON CONFLICT (slug) DO NOTHING;
     `,
   },
+
+  {
+    id: "022_google_search_console",
+    sql: `
+      -- The Google Cloud service account the dashboard reads Search Console
+      -- with. One row at most. The private key never leaves the server: the
+      -- dashboard is only ever shown the account's email.
+      CREATE TABLE IF NOT EXISTS google_link (
+        id               INT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+        "clientEmail"    TEXT NOT NULL,
+        "privateKey"     TEXT NOT NULL,
+        "privateKeyId"   TEXT,
+        "projectId"      TEXT,
+        -- The Search Console property it can read, once Google says it can.
+        "siteUrl"        TEXT,
+        "permission"     TEXT,
+        -- What went wrong on the last check, as a kind the dashboard words in
+        -- its own language, plus Google's own text for anything unexpected.
+        "problem"        TEXT,
+        "problemDetail"  TEXT,
+        "connectedAt"    TIMESTAMPTZ NOT NULL DEFAULT now(),
+        "connectedBy"    INT REFERENCES admin_users(id) ON DELETE SET NULL,
+        "checkedAt"      TIMESTAMPTZ
+      );
+
+      -- Search Console answers, kept so opening the screen does not spend
+      -- Google's daily quota. Keyed by what was asked.
+      CREATE TABLE IF NOT EXISTS google_cache (
+        key          TEXT PRIMARY KEY,
+        payload      JSONB NOT NULL,
+        "fetchedAt"  TIMESTAMPTZ NOT NULL DEFAULT now()
+      );
+
+      -- Every time the dashboard told a search engine that pages changed.
+      CREATE TABLE IF NOT EXISTS search_pings (
+        id          SERIAL PRIMARY KEY,
+        "createdAt" TIMESTAMPTZ NOT NULL DEFAULT now(),
+        engine      TEXT NOT NULL CHECK (engine IN ('google','indexnow')),
+        ok          BOOLEAN NOT NULL,
+        urls        INT NOT NULL DEFAULT 0,
+        detail      TEXT,
+        "commit"    TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_search_pings_at ON search_pings("createdAt" DESC);
+
+      -- Notices waiting for their time. A publish commits to the branch this
+      -- dashboard deploys from, so the server that published is usually
+      -- replaced within minutes, and a notice kept only in its memory would
+      -- go with it. Whatever is due here is sent by the next server too.
+      CREATE TABLE IF NOT EXISTS search_ping_queue (
+        "commit"    TEXT PRIMARY KEY,
+        "dueAt"     TIMESTAMPTZ NOT NULL,
+        -- Set when a server starts sending it, so two servers running side
+        -- by side during a deploy never both send it.
+        "claimedAt" TIMESTAMPTZ,
+        "createdAt" TIMESTAMPTZ NOT NULL DEFAULT now()
+      );
+
+      -- When an article's words last changed, as opposed to "updatedAt",
+      -- which moves on any save (status, schedule). Google is told this date
+      -- as the article's dateModified and the sitemap's lastmod, and it only
+      -- trusts those dates when they are true.
+      ALTER TABLE articles ADD COLUMN IF NOT EXISTS "contentUpdatedAt" TIMESTAMPTZ;
+      CREATE OR REPLACE FUNCTION rk_article_content_touch() RETURNS trigger AS $$
+      BEGIN
+        IF NEW."titleAr"    IS DISTINCT FROM OLD."titleAr"
+        OR NEW."excerptAr"  IS DISTINCT FROM OLD."excerptAr"
+        OR NEW."bodyAr"     IS DISTINCT FROM OLD."bodyAr"
+        OR NEW."coverImage" IS DISTINCT FROM OLD."coverImage" THEN
+          NEW."contentUpdatedAt" = now();
+        END IF;
+        RETURN NEW;
+      END;
+      $$ LANGUAGE plpgsql;
+      DROP TRIGGER IF EXISTS trg_articles_content_touch ON articles;
+      CREATE TRIGGER trg_articles_content_touch BEFORE UPDATE ON articles
+        FOR EACH ROW EXECUTE FUNCTION rk_article_content_touch();
+    `,
+  },
 ];

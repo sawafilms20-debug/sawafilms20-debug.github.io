@@ -15,6 +15,7 @@ import {
 import { commitTree, listDir, readRepoFile, type TreeEntry } from "./github";
 import { esc } from "./siteGen";
 import { recordError } from "./errorLog";
+import { scheduleSearchPing } from "./searchPing";
 import { tr } from "./i18nServer";
 import { promoteScheduled } from "./rpc/routers/articles";
 
@@ -98,8 +99,10 @@ async function publishedArticles(): Promise<Post[]> {
     coverImage: string | null;
     tags: string[] | null;
     publishedAt: Date | string | null;
+    contentUpdatedAt: Date | string | null;
   }>(
-    `SELECT slug, "titleAr", "titleEn", "excerptAr", "bodyAr", "coverImage", tags, "publishedAt"
+    `SELECT slug, "titleAr", "titleEn", "excerptAr", "bodyAr", "coverImage", tags, "publishedAt",
+            "contentUpdatedAt"
        FROM articles
       WHERE status = 'published' AND "publishedAt" IS NOT NULL AND "publishedAt" <= now()
       ORDER BY "publishedAt" DESC`
@@ -108,6 +111,8 @@ async function publishedArticles(): Promise<Post[]> {
     slug: r.slug,
     title: r.titleAr,
     date: isoDay(r.publishedAt),
+    // Only a change to the words counts, and only one made after it went out.
+    updated: r.contentUpdatedAt && isoDay(r.contentUpdatedAt) > isoDay(r.publishedAt) ? isoDay(r.contentUpdatedAt) : undefined,
     lang: "ar" as const,
     excerpt: r.excerptAr || "",
     tags: Array.isArray(r.tags) ? r.tags : [],
@@ -465,6 +470,8 @@ export function runPublish(opts: { auto: boolean; byUser: number | null }): Prom
     // database's clock, because "updatedAt" is compared against it.
     const startedAt = (await dbq<{ t: Date }>(`SELECT now() AS t`))[0].t;
     const r = await publish(false);
+    // Bing and Google are told a few minutes later, once GitHub Pages serves it.
+    scheduleSearchPing(r.commit);
     try {
       await tx(async (c) => {
         await c.query(
@@ -678,6 +685,7 @@ export async function autoPublishDue(): Promise<PublishRun | null> {
       entries,
       `Publish scheduled article(s): ${due.join(", ")}`
     );
+    scheduleSearchPing(commit);
     try {
       await tx(async (c) => {
         await c.query(

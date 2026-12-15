@@ -187,8 +187,8 @@ const TITLES: Record<SectionId, { h: Pair; sub: Pair }> = {
   seo: {
     h: { ar: "ظهورك في جوجل", en: "SEO" },
     sub: {
-      ar: "عنوان ووصف وصورة كل صفحة في نتائج البحث.",
-      en: "The title, description and image of each page in search results.",
+      ar: "ما يقوله جوجل عن موقعك، وعنوان كل صفحة ووصفها في نتائج البحث.",
+      en: "What Google says about your site, and each page's title and description in search results.",
     },
   },
   siteSettings: {

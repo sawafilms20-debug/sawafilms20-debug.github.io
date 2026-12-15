@@ -147,7 +147,7 @@ export const PAGES: PageSpec[] = [
       { sectionKey: "types", contentKey: "item5", labelAr: "نوع المقال الخامس", labelEn: "Fifth article type", selector: ".icon-list li:nth-child(5)", defaultText: "مقالات مبنية على دراسات وتقارير", contentType: "text" },
       { sectionKey: "cta", contentKey: "title", labelAr: "عنوان قسم دعوة التواصل", labelEn: "Call-to-action section heading", selector: "section.contact h2", defaultText: "لديك معرفة تستحق أن تصبح <em>مرجعًا</em>؟", contentType: "richtext" },
       { sectionKey: "cta", contentKey: "buttonLabel", labelAr: "نص زر التواصل", labelEn: "Contact button text", selector: ".contact-ctas .btn-gold", defaultText: "ناقش فكرة مقالك", contentType: "text" },
-      { sectionKey: "cta", contentKey: "buttonHref", labelAr: "رابط زر التواصل", labelEn: "Contact button link", selector: ".contact-ctas .btn-gold", defaultText: "/contact", contentType: "url" },
+      { sectionKey: "cta", contentKey: "buttonHref", labelAr: "رابط زر التواصل", labelEn: "Contact button link", selector: ".contact-ctas .btn-gold", defaultText: "/contact/", contentType: "url" },
     ],
   },
   {
@@ -178,7 +178,7 @@ export const PAGES: PageSpec[] = [
       { sectionKey: "formats", contentKey: "item5", labelAr: "نوع السكريبت ٥", labelEn: "Script type 5", selector: ".icon-list li:nth-child(5)", defaultText: "حلقات مبنية على البحث", contentType: "text" },
       { sectionKey: "cta", contentKey: "title", labelAr: "عنوان قسم الدعوة للتواصل", labelEn: "Call-to-action section heading", selector: ".contact h2", defaultText: "فيديو يعرف كيف يبدأ، وكيف <em>يحافظ على المشاهد</em>", contentType: "richtext" },
       { sectionKey: "cta", contentKey: "buttonLabel", labelAr: "نص زر التواصل", labelEn: "Contact button text", selector: ".contact-ctas .btn-gold", defaultText: "ناقش فكرة الفيديو", contentType: "text" },
-      { sectionKey: "cta", contentKey: "buttonHref", labelAr: "رابط زر التواصل", labelEn: "Contact button link", selector: ".contact-ctas .btn-gold", defaultText: "/contact", contentType: "url" },
+      { sectionKey: "cta", contentKey: "buttonHref", labelAr: "رابط زر التواصل", labelEn: "Contact button link", selector: ".contact-ctas .btn-gold", defaultText: "/contact/", contentType: "url" },
     ],
   },
   {

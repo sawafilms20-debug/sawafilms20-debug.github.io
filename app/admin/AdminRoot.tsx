@@ -8,6 +8,7 @@ import dynamic from "next/dynamic";
 import "./styles/shell.css";
 import "./styles/home.css";
 import "./styles/analytics.css";
+import "./styles/google.css";
 
 /* The dashboard is drawn in the browser only. It is private and never
    indexed, every screen needs the signed-in session first anyway, and

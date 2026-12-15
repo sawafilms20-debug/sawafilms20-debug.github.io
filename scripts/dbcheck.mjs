@@ -1154,6 +1154,54 @@ await check("020 adds publish_runs, the indexes and the enquiry source columns, 
   await old.close();
 });
 
+console.log("\nmigration 022 (Search Console link, search-engine notices, content dates)");
+
+await check("022: one connection row only, notices by known engine, and a content date that only words move", async () => {
+  const m022 = MIGRATIONS.findIndex((m) => m.id === "022_google_search_console");
+  assert(m022 >= 0, "migration 022_google_search_console is missing");
+  const g = new PGlite();
+  await g.waitReady;
+  for (const m of MIGRATIONS.slice(0, m022 + 1)) await g.exec(m.sql);
+  await g.exec(MIGRATIONS[m022].sql); // idempotent on its own, too
+
+  await g.query(`INSERT INTO google_link ("clientEmail", "privateKey") VALUES ('a@p.iam.gserviceaccount.com', 'k')`);
+  let second = false;
+  try {
+    await g.query(`INSERT INTO google_link (id, "clientEmail", "privateKey") VALUES (2, 'b@p.iam.gserviceaccount.com', 'k')`);
+    second = true;
+  } catch { /* refused, as it should be */ }
+  assert(!second, "google_link accepted a second row");
+
+  await g.query(`INSERT INTO search_pings (engine, ok, urls) VALUES ('indexnow', true, 3)`);
+  let bing = false;
+  try {
+    await g.query(`INSERT INTO search_pings (engine, ok) VALUES ('bing', true)`);
+    bing = true;
+  } catch { /* refused */ }
+  assert(!bing, "search_pings accepted an unknown engine");
+
+  const { rows: [u] } = await g.query(
+    `INSERT INTO admin_users (email, "passwordHash", name, role) VALUES ('o@x.com', 'h', 'o', 'owner') RETURNING id`
+  );
+  await g.query(
+    `INSERT INTO articles (slug, "titleAr", "bodyAr", status, "publishedAt", "authorId")
+     VALUES ('a1', 'عنوان', 'نص', 'published', now() - interval '3 days', $1)`,
+    [u.id]
+  );
+  const touched = async () =>
+    (await g.query(`SELECT "contentUpdatedAt" FROM articles WHERE slug = 'a1'`)).rows[0].contentUpdatedAt;
+  assert((await touched()) === null, "a new article already has a content date");
+  await g.query(`UPDATE articles SET status = 'draft' WHERE slug = 'a1'`);
+  await g.query(`UPDATE articles SET status = 'published', tags = '["x"]'::jsonb WHERE slug = 'a1'`);
+  assert((await touched()) === null, "a status or tag change moved the content date");
+  await g.query(`UPDATE articles SET "bodyAr" = 'نص جديد' WHERE slug = 'a1'`);
+  const first = await touched();
+  assert(first instanceof Date, `editing the words left no content date: ${first}`);
+  await g.query(`UPDATE articles SET "bodyAr" = 'نص جديد' WHERE slug = 'a1'`);
+  assert((await touched()).getTime() === first.getTime(), "saving the same words moved the content date");
+  await g.close();
+});
+
 /* ---------------------------------------------------------- rpc procedures */
 
 /* The real routers, called the way app/api/rk/[...path]/route.ts calls them
@@ -1589,6 +1637,322 @@ await check("search.query: finds each kind, ignores one letter, escapes LIKE wil
   const wild = await expect("%_%");
   assert(!wild.some((i) => i.kind === "article"), `"%_%" matched every article: ${show(wild)}`);
 });
+
+/* Google Search Console, end to end, with Google itself played by a stub:
+   no request leaves the machine. The stub checks what a real Google would:
+   the JWT is signed by the uploaded key, and each call carries its token. */
+const { generateKeyPairSync, createVerify } = await import("node:crypto");
+const { urlsForFiles, pingForCommit } = await import("../lib/searchPing.ts");
+
+const { privateKey: saPem, publicKey: saPub } = generateKeyPairSync("rsa", {
+  modulusLength: 2048,
+  privateKeyEncoding: { type: "pkcs8", format: "pem" },
+  publicKeyEncoding: { type: "spki", format: "pem" },
+});
+const SA_EMAIL = "dashboard@raheeq-site.iam.gserviceaccount.com";
+const saKey = JSON.stringify({
+  type: "service_account",
+  project_id: "raheeq-site",
+  private_key_id: "kid1",
+  private_key: saPem,
+  client_email: SA_EMAIL,
+});
+
+const fake = {
+  sites: [],
+  sitesError: null,
+  calls: [],
+  submitted: 0,
+  indexNow: [],
+};
+const realFetch = globalThis.fetch;
+const reply = (status, body) =>
+  new Response(body === undefined ? "" : JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+
+globalThis.fetch = async (input, init = {}) => {
+  const url = typeof input === "string" ? input : input.url;
+  const method = (init.method || "GET").toUpperCase();
+  fake.calls.push(`${method} ${url}`);
+  const auth = init.headers?.Authorization;
+
+  if (url === "https://oauth2.googleapis.com/token") {
+    const assertion = new URLSearchParams(init.body).get("assertion") || "";
+    const [h, c, sig] = assertion.split(".");
+    const ok = createVerify("RSA-SHA256").update(`${h}.${c}`).verify(saPub, Buffer.from(sig, "base64url"));
+    const claims = JSON.parse(Buffer.from(c, "base64url").toString());
+    if (!ok || claims.iss !== SA_EMAIL || !String(claims.scope).includes("webmasters")) {
+      return reply(400, { error: "invalid_grant", error_description: "Invalid JWT Signature." });
+    }
+    return reply(200, { access_token: "tok-1", expires_in: 3600, token_type: "Bearer" });
+  }
+  if (url.startsWith("https://www.googleapis.com/") || url.startsWith("https://searchconsole.googleapis.com/")) {
+    if (auth !== "Bearer tok-1") return reply(401, { error: { code: 401, message: "no token" } });
+  }
+  if (url === "https://www.googleapis.com/webmasters/v3/sites") {
+    if (fake.sitesError) return reply(fake.sitesError.status, fake.sitesError.body);
+    return reply(200, { siteEntry: fake.sites });
+  }
+  if (url.includes("/searchAnalytics/query")) {
+    const b = JSON.parse(init.body);
+    const dims = b.dimensions || [];
+    const base = { clicks: 4, impressions: 200, ctr: 0.02, position: 7.5 };
+    if (!dims.length) {
+      const prev = b.startDate < "2000" ? base : b.endDate < new Date(Date.now() - 20 * DAY).toISOString().slice(0, 10);
+      return reply(200, { rows: [prev ? { clicks: 2, impressions: 120, ctr: 2 / 120, position: 9.1 } : base] });
+    }
+    if (dims[0] === "date") {
+      // Two days only: the handler must fill the other 26.
+      return reply(200, { rows: [{ keys: [b.startDate], ...base }, { keys: [b.endDate], clicks: 1, impressions: 50, ctr: 0.02, position: 8 }] });
+    }
+    if (dims[0] === "query") return reply(200, { rows: [{ keys: ["كاتبة محتوى"], ...base }] });
+    if (dims[0] === "page") return reply(200, { rows: [{ keys: ["https://raheeqkanjo.com/about/"], ...base }, { keys: ["https://raheeqkanjo.com/blog/live/"], ...base }] });
+    if (dims[0] === "country") return reply(200, { rows: [{ keys: ["sau"], ...base }] });
+    if (dims[0] === "device") return reply(200, { rows: [{ keys: ["MOBILE"], ...base }] });
+    return reply(200, {});
+  }
+  if (url.endsWith("/sitemaps") && method === "GET") {
+    return reply(200, {
+      sitemap: [{
+        path: "https://raheeqkanjo.com/sitemap.xml", lastSubmitted: "2026-11-21T10:00:00Z", lastDownloaded: "2026-12-10T10:00:00Z",
+        isPending: false, errors: "0", warnings: "1", contents: [{ type: "web", submitted: "16" }],
+      }],
+    });
+  }
+  if (url.includes("/sitemaps/") && method === "PUT") {
+    fake.submitted++;
+    return new Response(null, { status: 204 });
+  }
+  if (url === "https://searchconsole.googleapis.com/v1/urlInspection/index:inspect") {
+    const b = JSON.parse(init.body);
+    const known = b.inspectionUrl !== "https://raheeqkanjo.com/blog/new/";
+    return reply(200, {
+      inspectionResult: {
+        inspectionResultLink: "https://search.google.com/search-console/inspect?x=1",
+        indexStatusResult: known
+          ? { verdict: "PASS", coverageState: "Submitted and indexed", lastCrawlTime: "2026-12-01T08:00:00Z" }
+          : { verdict: "NEUTRAL", coverageState: "URL is unknown to Google" },
+        richResultsResult: known ? { detectedItems: [{ richResultType: "Breadcrumbs" }, { richResultType: "Breadcrumbs" }] } : undefined,
+      },
+    });
+  }
+  if (url === "https://raheeqkanjo.com/sitemap.xml") {
+    return new Response(
+      `<?xml version="1.0"?><urlset><url><loc>https://raheeqkanjo.com/</loc></url><url><loc>https://raheeqkanjo.com/about/</loc></url><url><loc>https://raheeqkanjo.com/blog/new/</loc></url></urlset>`,
+      { status: 200 }
+    );
+  }
+  if (url.startsWith("https://api.github.com/repos/") && url.includes("/commits/")) {
+    return reply(200, {
+      files: [
+        { filename: "docs/blog/new/index.html", status: "added" },
+        { filename: "docs/blog/index.html", status: "modified" },
+        { filename: "docs/sitemap.xml", status: "modified" },
+        { filename: "docs/404/index.html", status: "modified" },
+      ],
+    });
+  }
+  if (url === "https://api.indexnow.org/indexnow") {
+    fake.indexNow.push(JSON.parse(init.body));
+    return new Response(null, { status: 202 });
+  }
+  throw new Error(`unexpected request in the Google stub: ${method} ${url}`);
+};
+
+await check("google.status before any key: not linked, IndexNow ready, no notices yet", async () => {
+  const s = await call("google.status");
+  assert(s.linked === false && s.connected === false && s.clientEmail === null, show(s));
+  assert(s.indexNow === true, "the IndexNow key file in public/ was not found");
+  assert(Array.isArray(s.pings) && s.pings.length === 0, show(s.pings));
+  assert(/search-console\/users\?resource_id=/.test(s.usersUrl), s.usersUrl);
+});
+
+await check("google.connect refuses an OAuth client file and a random JSON, and stores nothing", async () => {
+  const refused = async (key, pattern) => {
+    let msg = "";
+    try {
+      await call("google.connect", { key });
+    } catch (e) {
+      msg = e.message;
+    }
+    assert(pattern.test(msg), `expected ${pattern} for ${key.slice(0, 40)}, got: ${msg}`);
+  };
+  await refused(JSON.stringify({ web: { client_id: "x" } }), /OAuth/);
+  await refused(JSON.stringify({ hello: 1 }), /Google Cloud/);
+  await refused("not json", /Google Cloud/);
+  const { rows } = await rdb.query(`SELECT count(*)::int AS n FROM google_link`);
+  assert(rows[0].n === 0, "a refused key was stored");
+});
+
+await check("google.connect: a good key that cannot see the site yet is saved, with the fix to make", async () => {
+  fake.sites = [{ siteUrl: "https://other.example/", permissionLevel: "siteOwner" }];
+  const s = await call("google.connect", { key: saKey });
+  assert(s.linked === true && s.connected === false, show(s));
+  assert(s.problem === "no_property" && /Search Console/.test(s.problemMessage) && /Full/.test(s.problemMessage), show(s));
+  assert(s.clientEmail === SA_EMAIL && s.projectId === "raheeq-site", show(s));
+  assert(!("privateKey" in s) && !JSON.stringify(s).includes("PRIVATE KEY"), "the status leaked the private key");
+});
+
+await check("google.recheck after she adds it: the domain property wins, Full can submit", async () => {
+  fake.sites = [
+    { siteUrl: "https://raheeqkanjo.com/", permissionLevel: "siteFullUser" },
+    { siteUrl: "sc-domain:raheeqkanjo.com", permissionLevel: "siteFullUser" },
+    { siteUrl: "https://www.raheeqkanjo.com/", permissionLevel: "siteUnverifiedUser" },
+  ];
+  const s = await call("google.recheck");
+  assert(s.connected === true && s.siteUrl === "sc-domain:raheeqkanjo.com", show(s));
+  assert(s.canSubmit === true && s.problem === null, show(s));
+});
+
+await check("google.report: numbers, a 28-day gap-filled series, named pages, kept for six hours", async () => {
+  const r = await call("google.report");
+  numbers(r.totals, ["clicks", "impressions", "ctr", "position"], "totals");
+  numbers(r.previous, ["clicks", "impressions", "ctr"], "previous");
+  assert(r.series.length === 28, `series has ${r.series.length} days`);
+  gapFilled(r.series, 1, "google series");
+  assert(r.series.filter((p) => p.impressions > 0).length === 2, "missing days were not zero-filled");
+  assert(r.queries[0].query === "كاتبة محتوى", show(r.queries));
+  assert(r.pageNames["https://raheeqkanjo.com/about/"]?.ar, `about page has no name: ${show(r.pageNames)}`);
+  assert(r.pageNames["https://raheeqkanjo.com/blog/live/"]?.ar === "مقال منشور", show(r.pageNames));
+  assert(r.countries[0].code === "sau" && r.devices[0].device === "mobile", show([r.countries, r.devices]));
+  assert(r.sitemaps[0].submitted === 16 && r.sitemaps[0].warnings === 1, show(r.sitemaps));
+  assert(r.stale === false && isIso(new Date(r.fetchedAt).toISOString()), show(r.fetchedAt));
+  const before = fake.calls.length;
+  const again = await call("google.report");
+  assert(fake.calls.length === before, "the second report within six hours asked Google again");
+  assert(again.totals.clicks === r.totals.clicks, "the kept report differs");
+});
+
+await check("google.pages: every sitemap URL inspected, verdicts and rich results, kept for a day", async () => {
+  const r = await call("google.pages");
+  assert(r.pages.length === 3, show(r.pages));
+  const unknown = r.pages.find((p) => p.url.endsWith("/blog/new/"));
+  assert(unknown.verdict === "NEUTRAL" && unknown.coverage === "URL is unknown to Google", show(unknown));
+  const about = r.pages.find((p) => p.url.endsWith("/about/"));
+  assert(about.verdict === "PASS" && about.rich.length === 1 && about.rich[0] === "Breadcrumbs", show(about));
+  const before = fake.calls.length;
+  await call("google.pages");
+  assert(fake.calls.length === before, "the second page check within a day asked Google again");
+});
+
+await check("google.submitSitemap asks Google to read the sitemap and records it", async () => {
+  const s = await call("google.submitSitemap");
+  assert(fake.submitted === 1, `PUT sitemap calls: ${fake.submitted}`);
+  assert(s.pings[0].engine === "google" && s.pings[0].ok === true, show(s.pings));
+});
+
+await check("searchPing: changed files become the public pages to announce", async () => {
+  const urls = urlsForFiles([
+    { filename: "docs/index.html" },
+    { filename: "docs/blog/new/index.html" },
+    { filename: "docs/404/index.html" },
+    { filename: "docs/recommend/index.html" },
+    { filename: "docs/blog/p/index.html" },
+    { filename: "docs/sitemap.xml" },
+    { filename: "docs/blog/new/cover.webp" },
+  ]);
+  assert(JSON.stringify(urls) === JSON.stringify(["https://raheeqkanjo.com/", "https://raheeqkanjo.com/blog/new/"]), show(urls));
+  const texts = urlsForFiles([{ filename: "docs/site-content.json" }]);
+  assert(texts.includes("https://raheeqkanjo.com/about/") && texts.includes("https://raheeqkanjo.com/"), show(texts));
+});
+
+await check("pingForCommit: IndexNow gets the changed pages, Google re-reads the sitemap, both recorded", async () => {
+  const token = process.env.GITHUB_TOKEN;
+  process.env.GITHUB_TOKEN = "test-token";
+  try {
+    await pingForCommit("abc1234def");
+  } finally {
+    if (token === undefined) delete process.env.GITHUB_TOKEN;
+    else process.env.GITHUB_TOKEN = token;
+  }
+  const sent = fake.indexNow.at(-1);
+  assert(sent && sent.host === "raheeqkanjo.com" && /^[0-9a-f]{32}$/.test(sent.key), show(sent));
+  assert(sent.keyLocation === `https://raheeqkanjo.com/${sent.key}.txt`, sent.keyLocation);
+  assert(
+    JSON.stringify(sent.urlList) === JSON.stringify(["https://raheeqkanjo.com/blog/new/", "https://raheeqkanjo.com/blog/"]),
+    show(sent.urlList)
+  );
+  assert(fake.submitted === 2, `sitemap PUTs: ${fake.submitted}`);
+  const { rows } = await rdb.query(`SELECT engine, ok, urls, "commit" FROM search_pings ORDER BY id DESC LIMIT 2`);
+  assert(rows.some((r) => r.engine === "indexnow" && r.ok && r.urls === 2 && r.commit === "abc1234def"), show(rows));
+  assert(rows.some((r) => r.engine === "google" && r.ok), show(rows));
+});
+
+await check("google.pages: visits answered from the kept list never use up the check limit", async () => {
+  // Opening the screen again and again is answered from the list kept for a day.
+  let before = fake.calls.length;
+  for (let i = 0; i < 10; i++) await call("google.pages");
+  assert(fake.calls.length === before, "a visit asked Google although the list was kept");
+  // Checks that do go to Google: one was spent above, five more fit in six.
+  for (let i = 0; i < 5; i++) await call("google.pages", { refresh: true });
+  assert(fake.calls.length > before, "a refresh did not ask Google");
+  before = fake.calls.length;
+  const capped = await call("google.pages", { refresh: true });
+  assert(fake.calls.length === before, "a seventh check within ten minutes asked Google again");
+  assert(capped.pages.length === 3 && capped.stale === false, `the spent limit should show the kept list: ${show(capped)}`);
+});
+
+await check("search notices: queued, sent once when two servers ask, a dead server's claim taken over", async () => {
+  const { sendDueNotices, pingDueAt, scheduleSearchPing } = await import("../lib/searchPing.ts");
+  await rdb.query(`DELETE FROM search_ping_queue`);
+  await rdb.query(
+    `INSERT INTO search_ping_queue ("commit", "dueAt", "claimedAt") VALUES
+       ('aaa1111', now() - interval '1 minute', NULL),
+       ('bbb2222', now() + interval '3 minutes', NULL),
+       ('ccc3333', now() - interval '25 minutes', now() - interval '20 minutes')`
+  );
+  const due = await pingDueAt();
+  assert(isIso(due) && Date.parse(due) < Date.now(), `next notice: ${due}`);
+  const sent = [];
+  const send = async (c) => {
+    sent.push(c);
+  };
+  const [a, b] = await Promise.all([sendDueNotices(send), sendDueNotices(send)]);
+  assert(a + b === 2 && sent.sort().join() === "aaa1111,ccc3333", `sent ${a}+${b}: ${show(sent)}`);
+  const left = (await rdb.query(`SELECT "commit" FROM search_ping_queue`)).rows.map((r) => r.commit);
+  assert(left.join() === "bbb2222", `still queued: ${show(left)}`);
+  // Claimed a minute ago by a server that is still sending it: left alone.
+  await rdb.query(`UPDATE search_ping_queue SET "dueAt" = now() - interval '2 minutes', "claimedAt" = now() - interval '1 minute'`);
+  assert((await sendDueNotices(send)) === 0, "took over a notice another server is still sending");
+  await rdb.query(`DELETE FROM search_ping_queue`);
+  assert((await pingDueAt()) === null, "a next-notice time with nothing queued");
+  // Off the production server nothing is queued: a laptop must not announce pages.
+  scheduleSearchPing("ddd4444");
+  await new Promise((r) => setTimeout(r, 50));
+  const { rows } = await rdb.query(`SELECT count(*)::int AS n FROM search_ping_queue`);
+  assert(rows[0].n === 0, "a notice was queued outside production");
+});
+
+await check("Google turning the API off or dropping the access shows the fix, not stale numbers", async () => {
+  fake.sitesError = {
+    status: 403,
+    body: { error: { code: 403, status: "PERMISSION_DENIED", message: "Google Search Console API has not been used in project 123 before or it is disabled.", details: [{ reason: "SERVICE_DISABLED" }] } },
+  };
+  let s = await call("google.recheck");
+  assert(s.connected === false && s.problem === "api_off", show(s));
+  assert(s.apiUrl.includes("project=raheeq-site"), s.apiUrl);
+  fake.sitesError = null;
+  fake.sites = [];
+  s = await call("google.recheck");
+  assert(s.problem === "no_property" && s.siteUrl === null, show(s));
+  let msg = "";
+  try {
+    await call("google.report");
+  } catch (e) {
+    msg = e.message;
+  }
+  assert(/Search Console/.test(msg) && /Full/.test(msg), `report without access should explain the fix, got: ${msg}`);
+});
+
+await check("google.disconnect deletes the key and everything kept from Google", async () => {
+  const s = await call("google.disconnect");
+  assert(s.linked === false, show(s));
+  const { rows } = await rdb.query(
+    `SELECT (SELECT count(*) FROM google_link)::int AS l, (SELECT count(*) FROM google_cache)::int AS c`
+  );
+  assert(rows[0].l === 0 && rows[0].c === 0, show(rows[0]));
+});
+
+globalThis.fetch = realFetch;
 
 await rdb.close();
 
