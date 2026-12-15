@@ -19,6 +19,7 @@ import { dashboardRouter } from "./routers/dashboard";
 import { publishRouter } from "./routers/publish";
 import { linkedinRouter } from "./routers/linkedin";
 import { recommendationsRouter } from "./routers/recommendations";
+import { searchRouter } from "./routers/search";
 
 export const ROUTERS: Record<string, Router> = {
   auth: authRouter,
@@ -41,6 +42,7 @@ export const ROUTERS: Record<string, Router> = {
   publish: publishRouter,
   linkedin: linkedinRouter,
   recommendations: recommendationsRouter,
+  search: searchRouter,
 };
 
 export type RouterName = keyof typeof ROUTERS;

@@ -13,14 +13,17 @@ import {
   Dialog,
   EmptyState,
   Field,
+  LoadError,
   Loading,
   Pagination,
   Segmented,
   Toggle,
   Toolbar,
+  focusFirstError,
   formatDate,
   relativeTime,
   slugify,
+  useUnsavedChanges,
 } from "../ui";
 import type { SectionProps } from "../types";
 
@@ -102,6 +105,53 @@ const BLANK: Draft = {
 };
 
 const serialize = (d: Draft) => JSON.stringify(d);
+
+/* A new article has no row to autosave into, so until its first «حفظ» the
+   draft is mirrored to this browser instead. A reload, a closed tab or a
+   phone that drops the page in the background no longer takes it along. */
+const LOCAL_DRAFT_KEY = "rk_admin_new_article";
+
+type LocalDraft = { draft: Draft; at: string };
+
+function readLocalDraft(): LocalDraft | null {
+  try {
+    const raw = window.localStorage.getItem(LOCAL_DRAFT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as LocalDraft;
+    if (!parsed?.draft || parsed.draft.id !== null) return null;
+    const d = { ...BLANK, ...parsed.draft, id: null };
+    if (!d.titleAr.trim() && !d.bodyAr.trim() && !d.excerptAr.trim()) return null;
+    return { draft: d, at: parsed.at };
+  } catch {
+    return null;
+  }
+}
+
+function writeLocalDraft(d: Draft) {
+  try {
+    window.localStorage.setItem(
+      LOCAL_DRAFT_KEY,
+      JSON.stringify({ draft: d, at: new Date().toISOString() } satisfies LocalDraft)
+    );
+  } catch {
+    /* private mode or a full quota: the in-memory draft is still there */
+  }
+}
+
+function clearLocalDraft() {
+  try {
+    window.localStorage.removeItem(LOCAL_DRAFT_KEY);
+  } catch {
+    /* nothing to clear */
+  }
+}
+
+const STATUS_INTENTS: Record<string, StatusFilter> = {
+  "filter:all": "all",
+  "filter:published": "published",
+  "filter:draft": "draft",
+  "filter:scheduled": "scheduled",
+};
 
 function pad(n: number): string {
   return String(n).padStart(2, "0");
@@ -187,6 +237,7 @@ export default function ArticlesSection({
   newNonce,
   onCountsChanged,
   intent,
+  publishState,
 }: SectionProps) {
   /* Two things live on this screen: the blog, and the LinkedIn posts waiting
      to become part of it. They are separate views rather than another status
@@ -199,7 +250,9 @@ export default function ArticlesSection({
   );
   const [liWaiting, setLiWaiting] = useState(0);
   const [pasteOpen, setPasteOpen] = useState(intent === "linkedin-paste");
-  const [status, setStatus] = useState<StatusFilter>("all");
+  const [status, setStatus] = useState<StatusFilter>(
+    (intent && STATUS_INTENTS[intent]) || "all"
+  );
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(1);
@@ -271,12 +324,24 @@ export default function ArticlesSection({
   };
 
   const [editorOpen, setEditorOpen] = useState(false);
+  /* A new article kept in this browser from an earlier visit, offered on the
+     list so she does not have to guess that «مقال جديد» will bring it back. */
+  const [keptDraft, setKeptDraft] = useState<LocalDraft | null>(null);
   const [editorLoading, setEditorLoading] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [baseline, setBaseline] = useState("");
   const [savedRow, setSavedRow] = useState<{ slug: string; status: "draft" | "published" } | null>(
     null
   );
+  /* The slug the site actually serves this article at, or null when it is not
+     live yet. «منشور» in this table is only a status; the page exists once
+     «نشر على الموقع» has run after it was published. */
+  const [opened, setOpened] = useState<{
+    slug: string;
+    status: string;
+    publishedAt: string | null;
+  } | null>(null);
+  const [errors, setErrors] = useState<{ titleAr?: string; slug?: string }>({});
   const [slugTouched, setSlugTouched] = useState(false);
   const [slugState, setSlugState] = useState<SlugState>({ kind: "idle" });
   const [saving, setSaving] = useState(false);
@@ -292,6 +357,19 @@ export default function ArticlesSection({
   }, [draft, baseline]);
 
   const dirty = draft ? serialize(draft) !== baseline : false;
+
+  useUnsavedChanges(dirty);
+
+  useEffect(() => {
+    if (!editorOpen) setKeptDraft(readLocalDraft());
+  }, [editorOpen]);
+
+  // Mirror an unsaved NEW article to this browser while she types.
+  useEffect(() => {
+    if (!draft || draft.id !== null || !dirty) return;
+    const t = setTimeout(() => writeLocalDraft(draft), 600);
+    return () => clearTimeout(t);
+  }, [draft, dirty]);
 
   useEffect(() => {
     const t = setTimeout(() => setQuery(search.trim()), 300);
@@ -353,19 +431,40 @@ export default function ArticlesSection({
 
   const patch = useCallback((p: Partial<Draft>) => {
     setDraft((d) => (d ? { ...d, ...p } : d));
+    setErrors((e) => {
+      if (!("titleAr" in p) && !("slug" in p)) return e;
+      const next = { ...e };
+      if ("titleAr" in p) delete next.titleAr;
+      if ("slug" in p) delete next.slug;
+      return next;
+    });
   }, []);
 
-  const openNew = useCallback(() => {
+  const openNew = useCallback(async () => {
+    let start = BLANK;
+    const kept = readLocalDraft();
+    if (kept) {
+      const title = kept.draft.titleAr.trim() || "بلا عنوان";
+      const answer = await confirm(
+        `وجدنا مقالًا جديدًا لم يُحفظ بعد: «${title}»، آخر كتابة فيه ${relativeTime(kept.at)}. تكملين منه؟`,
+        { confirmLabel: "أكملي المقال", altLabel: "ابدئي مقالًا فارغًا", danger: false }
+      );
+      if (answer === true) start = kept.draft;
+      else if (answer === "alt") clearLocalDraft();
+      else return;
+    }
     setEditorOpen(true);
     setEditorLoading(false);
-    setDraft(BLANK);
+    setDraft(start);
     setBaseline(serialize(BLANK));
     setSavedRow(null);
-    setSlugTouched(false);
+    setOpened(null);
+    setErrors({});
+    setSlugTouched(start !== BLANK && !!start.slug && start.slug !== slugify(start.titleAr));
     setSlugState({ kind: "idle" });
     setSavedAt(null);
     setShowPreview(false);
-  }, []);
+  }, [confirm]);
 
   const openArticle = useCallback(
     async (id: number) => {
@@ -375,12 +474,15 @@ export default function ArticlesSection({
       setSavedAt(null);
       setShowPreview(false);
       setSlugState({ kind: "idle" });
+      setErrors({});
+      setOpened(null);
       try {
         const row = await rpc.articles.get<ArticleFull>({ id });
         const d = draftFromRow(row);
         setDraft(d);
         setBaseline(serialize(d));
         setSavedRow({ slug: row.slug, status: d.status });
+        setOpened({ slug: row.slug, status: row.status, publishedAt: row.publishedAt });
         // An existing slug is already hers; retitling must not rewrite a live URL.
         setSlugTouched(true);
       } catch (e) {
@@ -398,8 +500,33 @@ export default function ArticlesSection({
   useEffect(() => {
     if (newNonce === seenNonce.current) return;
     seenNonce.current = newNonce;
-    openNew();
+    void openNew();
   }, [newNonce, openNew]);
+
+  /* One-shot hints from the dashboard and the quick search: open this
+     article, or start a new one. Read on the first render only. */
+  const intentRef = useRef(intent);
+  useEffect(() => {
+    const i = intentRef.current;
+    intentRef.current = null;
+    if (!i) return;
+    if (i === "new") void openNew();
+    else if (i.startsWith("open:")) {
+      const id = Number(i.slice(5));
+      if (Number.isInteger(id) && id > 0) void openArticle(id);
+    }
+  }, [openNew, openArticle]);
+
+  /* Only an article published before the last site publish has a page at its
+     URL. Anything later is «منشور» in the dashboard and a 404 on the site. */
+  const isLive = (st: string, publishedAt: string | null) => {
+    const last = publishState?.lastPublishedAt;
+    if (st !== "published" || !publishedAt || !last) return false;
+    return new Date(publishedAt).getTime() <= new Date(last).getTime();
+  };
+
+  const liveSlug =
+    opened && isLive(opened.status, opened.publishedAt) ? opened.slug : null;
 
   const closeNow = useCallback(() => {
     setEditorOpen(false);
@@ -417,6 +544,8 @@ export default function ArticlesSection({
         danger: true,
       });
       if (!ok) return;
+      // She chose to drop it, so the browser copy must not come back either.
+      if (live.draft.id === null) clearLocalDraft();
     }
     closeNow();
   }, [confirm, closeNow]);
@@ -431,12 +560,14 @@ export default function ArticlesSection({
         if (d.id === null) return false;
         if (serialize(d) === b) return false;
       }
-      if (!d.titleAr.trim()) {
-        if (mode === "manual") toast("العنوان بالعربية مطلوب قبل الحفظ.", "bad");
-        return false;
-      }
-      if (!d.slug.trim()) {
-        if (mode === "manual") toast("الرابط مطلوب قبل الحفظ.", "bad");
+      if (!d.titleAr.trim() || !d.slug.trim()) {
+        if (mode === "manual") {
+          setErrors({
+            ...(d.titleAr.trim() ? {} : { titleAr: "اكتبي عنوان المقال بالعربية قبل الحفظ." }),
+            ...(d.slug.trim() ? {} : { slug: "الرابط مطلوب قبل الحفظ." }),
+          });
+          focusFirstError();
+        }
         return false;
       }
 
@@ -447,6 +578,8 @@ export default function ArticlesSection({
         if (d.id === null) {
           const row = await rpc.articles.create<ArticleFull>(payload);
           savedId = row.id;
+          // It has a row now, and the row autosaves; the browser copy is done.
+          clearLocalDraft();
           // The slug is a real URL from this moment on. Editing the title
           // afterwards must not quietly rewrite it out from under the article.
           setSlugTouched(true);
@@ -460,7 +593,13 @@ export default function ArticlesSection({
         setSavedAt(new Date().toISOString());
         setRefreshNonce((n) => n + 1);
         onCountsChanged();
-        if (mode === "manual") toast("حُفظ المقال ✓");
+        if (mode === "manual") {
+          toast(
+            payload.status === "published" && liveSlug === null
+              ? "حُفظ المقال ✓ — يظهر للزوّار بعد «نشر على الموقع»."
+              : "حُفظ المقال ✓"
+          );
+        }
         return true;
       } catch (e) {
         toast(e instanceof RpcError ? e.message : "تعذّر حفظ المقال.", "bad");
@@ -469,7 +608,7 @@ export default function ArticlesSection({
         setSaving(false);
       }
     },
-    [toast, onCountsChanged]
+    [toast, onCountsChanged, liveSlug]
   );
 
   useEffect(() => {
@@ -560,7 +699,11 @@ export default function ArticlesSection({
         )
       );
       onCountsChanged();
-      toast(next === "published" ? "نُشر المقال ✓" : "أصبح المقال مسودة ✓");
+      toast(
+        next === "published"
+          ? "حُفظ كمنشور ✓ — يظهر للزوّار بعد «نشر على الموقع» في الأعلى."
+          : "أصبح المقال مسودة ✓ — يختفي عن الموقع بعد «نشر على الموقع»."
+      );
     } catch (e) {
       toast(e instanceof RpcError ? e.message : "تعذّر تغيير حالة المقال.", "bad");
     } finally {
@@ -633,7 +776,9 @@ export default function ArticlesSection({
     try {
       const r = await rpc.articles.bulkStatus<{ updated: number }>({ ids: selected, status: next });
       toast(
-        next === "published" ? `نُشر ${r.updated} مقال ✓` : `أصبح ${r.updated} مقال مسودة ✓`
+        next === "published"
+          ? `حُفظ ${r.updated} مقال كمنشور ✓ — تظهر للزوّار بعد «نشر على الموقع».`
+          : `أصبح ${r.updated} مقال مسودة ✓ — تختفي عن الموقع بعد «نشر على الموقع».`
       );
       setSelected([]);
       setRefreshNonce((n) => n + 1);
@@ -669,8 +814,10 @@ export default function ArticlesSection({
     [showPreview, draft]
   );
 
-  const publicUrl = savedRow ? `${SITE_URL}/blog/${savedRow.slug}/` : "";
-  const canOpenPublic = savedRow !== null && savedRow.status === "published";
+  const publicUrl = liveSlug ? `${SITE_URL}/blog/${liveSlug}/` : "";
+  // A renamed slug is not live until the next publish either.
+  const canOpenPublic =
+    liveSlug !== null && savedRow !== null && savedRow.status === "published" && savedRow.slug === liveSlug;
 
   const onPreview = () => {
     if (!draft) return;
@@ -723,6 +870,18 @@ export default function ArticlesSection({
           nothing on this screen used to say so — «منشور» here only means the
           dashboard considers it ready. Asked twice where the blog was, this is
           half the answer; the other half was calling the section المدونة. */}
+      {keptDraft && (
+        <div className="adm-callout" style={{ cursor: "default", flexWrap: "wrap" }}>
+          <p>
+            مقال جديد لم يُحفظ بعد: «{keptDraft.draft.titleAr.trim() || "بلا عنوان"}»، آخر كتابة
+            فيه {relativeTime(keptDraft.at)}.
+          </p>
+          <button type="button" className="btn btn-gold" onClick={() => void openNew()}>
+            أكملي المقال
+          </button>
+        </div>
+      )}
+
       <p className="adm-note adm-steps">
         <b>١</b> اكتبي المقال واحفظيه · <b>٢</b> اجعلي حالته «منشور» · <b>٣</b> اضغطي «نشر على
         الموقع» في أعلى الصفحة ليظهر للزوّار على{" "}
@@ -776,11 +935,11 @@ export default function ArticlesSection({
         </div>
       )}
 
-      {listError && <p className="adm-err" role="alert">{listError}</p>}
-
       {loading ? (
         <Loading label="جارٍ تحميل المقالات…" />
-      ) : listError ? null : items.length === 0 ? (
+      ) : listError ? (
+        <LoadError message={listError} onRetry={() => setRefreshNonce((n) => n + 1)} />
+      ) : items.length === 0 ? (
         query || status !== "all" ? (
           <EmptyState
             title="لا مقال يطابق البحث"
@@ -808,7 +967,7 @@ export default function ArticlesSection({
                   : "هنا تعيش مقالات مدوّنتك: تكتبينها، تجدولينها، وتنشرينها على الموقع. ابدئي بأول مقال."
               }
               actionLabel="مقال جديد"
-              onAction={openNew}
+              onAction={() => void openNew()}
             />
           )
         )
@@ -817,11 +976,16 @@ export default function ArticlesSection({
           {items.map((row) => {
             const isSelected = selected.includes(row.id);
             const scheduled = row.status !== "published" && !!row.scheduledAt;
+            /* Until the publish state arrives, «منشور» is all that is known. */
+            const waitingForPublish =
+              row.status === "published" && publishState !== null && !isLive(row.status, row.publishedAt);
             const chip = scheduled
               ? { cls: "scheduled", label: "مجدول" }
-              : row.status === "published"
-                ? { cls: "published", label: "منشور" }
-                : { cls: "draft", label: "مسودة" };
+              : waitingForPublish
+                ? { cls: "draft", label: "جاهز للنشر" }
+                : row.status === "published"
+                  ? { cls: "published", label: "منشور" }
+                  : { cls: "draft", label: "مسودة" };
             const when = scheduled
               ? `يُنشر ${formatDate(row.scheduledAt)}`
               : row.status === "published"
@@ -845,7 +1009,14 @@ export default function ArticlesSection({
                   }}
                 />
                 <div className="adm-item-main">
-                  <p className="adm-item-title">{row.titleAr}</p>
+                  <button
+                    type="button"
+                    className="adm-item-open adm-item-title"
+                    disabled={busyId === row.id}
+                    onClick={() => void openArticle(row.id)}
+                  >
+                    {row.titleAr}
+                  </button>
                   <p className="adm-item-sub" dir="ltr">
                     /blog/{row.slug}/
                   </p>
@@ -861,27 +1032,37 @@ export default function ArticlesSection({
                   <Toggle
                     checked={row.status === "published"}
                     disabled={busyId === row.id}
-                    label={row.status === "published" ? "إخفاء المقال" : "نشر المقال"}
+                    label={
+                      row.status === "published"
+                        ? `إعادة «${row.titleAr}» إلى المسودات`
+                        : `جعل «${row.titleAr}» منشورًا`
+                    }
                     onChange={() => void toggleRowStatus(row)}
                   />
                   <button
+                    type="button"
                     className="adm-link"
                     disabled={busyId === row.id}
                     onClick={() => void openArticle(row.id)}
+                    aria-label={`تحرير «${row.titleAr}»`}
                   >
                     تحرير
                   </button>
                   <button
+                    type="button"
                     className="adm-link"
                     disabled={busyId === row.id}
                     onClick={() => void duplicateRow(row)}
+                    aria-label={`نسخ «${row.titleAr}»`}
                   >
                     نسخ
                   </button>
                   <button
+                    type="button"
                     className="adm-link adm-danger"
                     disabled={busyId === row.id}
                     onClick={() => void deleteRow(row)}
+                    aria-label={`حذف «${row.titleAr}»`}
                   >
                     حذف
                   </button>
@@ -919,7 +1100,7 @@ export default function ArticlesSection({
         subtitle={
           editingExisting
             ? "يُحفظ تلقائيًا كل نصف دقيقة أثناء الكتابة."
-            : "لن يُحفظ شيء حتى تضغطي «حفظ»."
+            : "يُحفظ في هذا المتصفح أثناء الكتابة، وفي اللوحة عند الضغط على «حفظ»."
         }
         footer={
           <>
@@ -931,7 +1112,7 @@ export default function ArticlesSection({
               {saving ? "جارٍ الحفظ…" : "حفظ"}
             </button>
             <button className="btn btn-ghost" disabled={!draft} onClick={onPreview}>
-              {canOpenPublic ? "معاينة على الموقع" : showPreview ? "إخفاء المعاينة" : "معاينة"}
+              {canOpenPublic ? "فتحه على الموقع" : showPreview ? "إخفاء المعاينة" : "معاينة"}
             </button>
             <button className="adm-link" onClick={() => void closeEditor()}>
               إلغاء
@@ -952,6 +1133,7 @@ export default function ArticlesSection({
             <BilingualField
               label="العنوان"
               required
+              error={errors.titleAr}
               valueAr={draft.titleAr}
               valueEn={draft.titleEn}
               onAr={(v) =>
@@ -963,8 +1145,14 @@ export default function ArticlesSection({
               placeholder="عنوان المقال كما يظهر على الموقع"
             />
 
-            <Field label="الرابط" required hint={`${SITE_URL}/blog/${draft.slug || "…"}/`}>
+            <Field
+              label="الرابط"
+              required
+              error={errors.slug}
+              hint={`${SITE_URL}/blog/${draft.slug || "…"}/`}
+            >
               <input
+                aria-invalid={errors.slug ? true : undefined}
                 dir="ltr"
                 value={draft.slug}
                 placeholder="my-article"
@@ -1028,6 +1216,7 @@ export default function ArticlesSection({
             </div>
 
             <Field
+              as="div"
               label="المقال"
               hint={`${words} كلمة · ${minutesLabel(readingMinutes(words))} قراءة تقريبًا`}
             >
@@ -1051,7 +1240,14 @@ export default function ArticlesSection({
             )}
 
             <div className="adm-grid-2">
-              <Field label="الحالة">
+              <Field
+                label="الحالة"
+                hint={
+                  draft.status === "published" && !canOpenPublic
+                    ? "«منشور» يعني أنه جاهز. يظهر للزوّار بعد الضغط على «نشر على الموقع» في الأعلى."
+                    : undefined
+                }
+              >
                 <select
                   value={draft.status}
                   onChange={(e) =>

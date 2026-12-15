@@ -29,6 +29,13 @@ export const IconDashboard = (p: P) => (
   </Svg>
 );
 
+export const IconChart = (p: P) => (
+  <Svg {...p}>
+    <path d="M3 3v16a2 2 0 0 0 2 2h16" />
+    <path d="m7 14 4-4 3 3 5-6" />
+  </Svg>
+);
+
 export const IconArticles = (p: P) => (
   <Svg {...p}>
     <path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8l6 6v12a2 2 0 0 1-2 2z" />

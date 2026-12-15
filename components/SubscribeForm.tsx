@@ -14,6 +14,28 @@ function endpoint(): string {
   return h === "raheeqkanjo.com" || h === "www.raheeqkanjo.com" ? RAILWAY : "/api/leads";
 }
 
+/* track.js, when the page loaded it: where this visit began, and a way to
+   count the result once the server has accepted it. Both are optional; a
+   blocked tracker must never stop the form. */
+type Tracker = {
+  rkSource?: () => Record<string, string>;
+  rkTrack?: (name: string, data?: Record<string, string>) => void;
+};
+function visitSource(): Record<string, string> {
+  try {
+    return (window as Window & Tracker).rkSource?.() ?? {};
+  } catch {
+    return {};
+  }
+}
+function track(name: string, data?: Record<string, string>) {
+  try {
+    (window as Window & Tracker).rkTrack?.(name, data);
+  } catch {
+    /* analytics never breaks the form */
+  }
+}
+
 export default function SubscribeForm() {
   const [status, setStatus] = useState<"idle" | "sending" | "ok" | "err">("idle");
   const [error, setError] = useState("");
@@ -34,6 +56,7 @@ export default function SubscribeForm() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          ...visitSource(),
           name: "مشترك في المدونة",
           email,
           message: "طلب اشتراك في المدونة",
@@ -41,6 +64,7 @@ export default function SubscribeForm() {
         }),
       });
       if (res.ok) {
+        track("newsletter_signup", { form: "blog" });
         form.reset();
         setStatus("ok");
       } else {

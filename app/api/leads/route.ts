@@ -5,6 +5,7 @@ import { clientIp, publicCorsHeaders as corsHeaders } from "@/lib/net";
 import { rateLimit } from "@/lib/rateLimit";
 import { recordError } from "@/lib/errorLog";
 import { isValidEmail } from "@/lib/email";
+import { isSelfHost } from "@/lib/analyticsLabels";
 
 /* The public contact endpoint.
 
@@ -68,6 +69,12 @@ export async function POST(req: Request) {
   const serviceInterest = clip(body.serviceInterest, 100) || null;
   const utmSource = clip(body.utm_source, 100) || null;
   const utmCampaign = clip(body.utm_campaign, 100) || null;
+  const utmMedium = clip(body.utm_medium, 100) || null;
+  /* Where the visit that sent this began, as track.js recorded it: a host, or
+     "" for a direct visit. Absent (null) when the page had no tracker, so
+     "came directly" and "we do not know" stay different answers. */
+  const refHost =
+    typeof body.ref === "string" ? refHostOf(clip(body.ref, 200)) : null;
 
   if (!name || !message || !isValidEmail(email)) {
     return NextResponse.json(
@@ -95,9 +102,9 @@ export async function POST(req: Request) {
       } else {
         await dbq(
           `INSERT INTO enquiries
-             (name, email, phone, "serviceInterest", message, source, "utmSource", "utmCampaign")
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-          [name, email, phone, serviceInterest, message, source, utmSource, utmCampaign]
+             (name, email, phone, "serviceInterest", message, source, "utmSource", "utmCampaign", "utmMedium", "refHost")
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+          [name, email, phone, serviceInterest, message, source, utmSource, utmCampaign, utmMedium, refHost]
         );
       }
       return NextResponse.json({ ok: true }, { headers: cors });
@@ -118,6 +125,11 @@ export async function POST(req: Request) {
   // No database attached yet: fall back to the JSON file in the repository, so
   // a message is never simply dropped on the floor.
   return githubFallback({ name, email, message, source }, cors);
+}
+
+function refHostOf(v: string): string {
+  const h = v.toLowerCase().replace(/^[a-z-]+:\/\//, "").split(/[/?#:]/)[0].replace(/^www\./, "");
+  return !h || isSelfHost(h) ? "" : h;
 }
 
 type LegacyLead = {

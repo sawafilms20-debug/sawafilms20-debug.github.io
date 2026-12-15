@@ -3,8 +3,18 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { rpc, RpcError } from "../rpc";
 import type { SectionProps } from "../types";
-import { Dialog, EmptyState, Field, Loading, Toggle, formatDate, relativeTime } from "../ui";
-import { IconTrash } from "../icons";
+import {
+  Dialog,
+  EmptyState,
+  Field,
+  LoadError,
+  Loading,
+  Toggle,
+  confirmDiscard,
+  formatDate,
+  relativeTime,
+  useUnsavedChanges,
+} from "../ui";
 
 type Role = "owner" | "editor";
 
@@ -82,9 +92,7 @@ function OwnerView({ toast, confirm, newNonce }: SectionProps) {
         setErr("");
       } catch (e) {
         if (cancelled) return;
-        const msg = e instanceof RpcError ? e.message : "تعذّر تحميل الحسابات.";
-        setErr(msg);
-        toast(msg, "bad");
+        setErr(e instanceof RpcError ? e.message : "تعذّر تحميل الحسابات.");
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -92,7 +100,27 @@ function OwnerView({ toast, confirm, newNonce }: SectionProps) {
     return () => {
       cancelled = true;
     };
-  }, [nonce, toast]);
+  }, [nonce]);
+
+  /* A half-filled account form is cheap to lose, but a typed password is not
+     something she should have to type twice without being asked. */
+  const createDirty =
+    createOpen && !!(draft.name.trim() || draft.email.trim() || draft.password);
+  const closeCreate = async () => {
+    if (createDirty && !(await confirmDiscard(confirm))) return;
+    setCreateOpen(false);
+  };
+  const editDirty =
+    !!editing &&
+    (editDraft.name !== editing.name ||
+      editDraft.role !== editing.role ||
+      editDraft.isActive !== editing.isActive ||
+      !!editDraft.password);
+  useUnsavedChanges(createDirty || editDirty);
+  const closeEdit = async () => {
+    if (editDirty && !(await confirmDiscard(confirm))) return;
+    setEditing(null);
+  };
 
   const openCreate = useCallback(() => {
     setDraft({ name: "", email: "", password: "", role: "editor" });
@@ -210,14 +238,10 @@ function OwnerView({ toast, confirm, newNonce }: SectionProps) {
           </button>
         </div>
 
-        {err && (
-          <p className="adm-err" role="alert">
-            {err}
-          </p>
-        )}
-
         {loading ? (
           <Loading label="جارٍ تحميل الحسابات…" />
+        ) : err ? (
+          <LoadError message={err} onRetry={reload} />
         ) : items.length === 0 ? (
           <EmptyState
             title="لا توجد حسابات بعد"
@@ -259,15 +283,16 @@ function OwnerView({ toast, confirm, newNonce }: SectionProps) {
                     onChange={(v) => setActive(a, v)}
                     label={`تفعيل حساب ${a.name}`}
                   />
-                  <button className="adm-link" onClick={() => openEdit(a)}>
-                    تعديل
+                  <button type="button" className="adm-link" onClick={() => openEdit(a)}>
+                    تحرير
                   </button>
                   <button
-                    className="adm-icon-btn"
+                    type="button"
+                    className="adm-link adm-danger"
                     onClick={() => remove(a)}
                     aria-label={`حذف حساب ${a.name}`}
                   >
-                    <IconTrash />
+                    حذف
                   </button>
                 </div>
               </div>
@@ -279,7 +304,7 @@ function OwnerView({ toast, confirm, newNonce }: SectionProps) {
 
       <Dialog
         open={createOpen}
-        onClose={() => setCreateOpen(false)}
+        onClose={() => void closeCreate()}
         title="مستخدم جديد"
         subtitle="حساب دخول جديد إلى لوحة التحكم."
         width={560}
@@ -288,7 +313,7 @@ function OwnerView({ toast, confirm, newNonce }: SectionProps) {
             <button className="btn btn-gold" onClick={submitCreate} disabled={busy}>
               {busy ? "جارٍ الإنشاء…" : "أنشئي الحساب"}
             </button>
-            <button className="adm-link" onClick={() => setCreateOpen(false)}>
+            <button className="adm-link" onClick={() => void closeCreate()}>
               إلغاء
             </button>
           </>
@@ -335,7 +360,7 @@ function OwnerView({ toast, confirm, newNonce }: SectionProps) {
 
       <Dialog
         open={!!editing}
-        onClose={() => setEditing(null)}
+        onClose={() => void closeEdit()}
         title={editing ? `تعديل حساب ${editing.name}` : "تعديل الحساب"}
         subtitle={editing?.email}
         width={560}
@@ -344,7 +369,7 @@ function OwnerView({ toast, confirm, newNonce }: SectionProps) {
             <button className="btn btn-gold" onClick={submitEdit} disabled={busy}>
               {busy ? "جارٍ الحفظ…" : "حفظ"}
             </button>
-            <button className="adm-link" onClick={() => setEditing(null)}>
+            <button className="adm-link" onClick={() => void closeEdit()}>
               إلغاء
             </button>
           </>

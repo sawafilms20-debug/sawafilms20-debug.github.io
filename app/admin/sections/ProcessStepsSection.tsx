@@ -3,7 +3,19 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { rpc, RpcError } from "../rpc";
 import type { SectionProps } from "../types";
-import { BilingualField, Dialog, DragList, EmptyState, Field, Loading, Toggle } from "../ui";
+import {
+  BilingualField,
+  Dialog,
+  DragList,
+  EmptyState,
+  LoadError,
+  Loading,
+  Toggle,
+  confirmDiscard,
+  focusFirstError,
+  useDraft,
+  useUnsavedChanges,
+} from "../ui";
 import { IconPlus } from "../icons";
 
 /* The «كيف أعمل؟» sequence. Order is the whole point of this screen, so the
@@ -44,8 +56,21 @@ export default function ProcessStepsSection({ toast, confirm, newNonce }: Sectio
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [tick, setTick] = useState(0);
-  const [editing, setEditing] = useState<{ id: number | null; draft: Draft } | null>(null);
+  const {
+    draft: editing,
+    setDraft: setEditing,
+    open: openEditing,
+    dirty,
+  } = useDraft<{ id: number | null; draft: Draft }>();
   const [saving, setSaving] = useState(false);
+  const [titleError, setTitleError] = useState("");
+
+  useUnsavedChanges(dirty);
+
+  const closeEditor = async () => {
+    if (dirty && !(await confirmDiscard(confirm))) return;
+    openEditing(null);
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -73,7 +98,10 @@ export default function ProcessStepsSection({ toast, confirm, newNonce }: Sectio
      ran — so the numbers are only trustworthy after a fresh read. */
   const refresh = useCallback(() => setTick((t) => t + 1), []);
 
-  const openNew = useCallback(() => setEditing({ id: null, draft: BLANK }), []);
+  const openNew = useCallback(() => {
+    setTitleError("");
+    openEditing({ id: null, draft: BLANK });
+  }, [openEditing]);
 
   const lastNonce = useRef(newNonce);
   useEffect(() => {
@@ -84,10 +112,12 @@ export default function ProcessStepsSection({ toast, confirm, newNonce }: Sectio
 
   function patch(p: Partial<Draft>) {
     setEditing((e) => (e ? { ...e, draft: { ...e.draft, ...p } } : e));
+    if ("titleAr" in p) setTitleError("");
   }
 
-  const openEdit = (s: Step) =>
-    setEditing({
+  const openEdit = (s: Step) => {
+    setTitleError("");
+    openEditing({
       id: s.id,
       draft: {
         titleAr: s.titleAr,
@@ -97,12 +127,14 @@ export default function ProcessStepsSection({ toast, confirm, newNonce }: Sectio
         isVisible: s.isVisible,
       },
     });
+  };
 
   const save = async () => {
     if (!editing) return;
     const d = editing.draft;
     if (!d.titleAr.trim()) {
-      toast("عنوان الخطوة بالعربية مطلوب.", "bad");
+      setTitleError("اكتبي عنوان الخطوة بالعربية.");
+      focusFirstError();
       return;
     }
     setSaving(true);
@@ -116,8 +148,8 @@ export default function ProcessStepsSection({ toast, confirm, newNonce }: Sectio
       };
       if (editing.id === null) await rpc.processSteps.create<Step>(payload);
       else await rpc.processSteps.update<Step>({ id: editing.id, ...payload });
-      toast(editing.id === null ? "أُضيفت الخطوة ✓" : "حُفظت التعديلات ✓");
-      setEditing(null);
+      toast(editing.id === null ? "أُضيفت الخطوة ✓" : "حُفظت الخطوة ✓");
+      openEditing(null);
       refresh();
     } catch (e) {
       toast(e instanceof RpcError ? e.message : "تعذّر حفظ الخطوة.", "bad");
@@ -179,10 +211,10 @@ export default function ProcessStepsSection({ toast, confirm, newNonce }: Sectio
           </button>
         </div>
 
-        {error && (
+        {error && items.length > 0 && (
           <p className="adm-err" role="alert">
             {error}{" "}
-            <button className="adm-link" onClick={refresh}>
+            <button type="button" className="adm-link" onClick={refresh}>
               إعادة المحاولة
             </button>
           </p>
@@ -190,6 +222,8 @@ export default function ProcessStepsSection({ toast, confirm, newNonce }: Sectio
 
         {loading && !items.length ? (
           <Loading label="جارٍ تحميل الخطوات…" />
+        ) : error && !items.length ? (
+          <LoadError message={error} onRetry={refresh} />
         ) : !items.length ? (
           <EmptyState
             title="لا توجد خطوات بعد"
@@ -202,10 +236,16 @@ export default function ProcessStepsSection({ toast, confirm, newNonce }: Sectio
             items={items}
             onReorder={reorder}
             renderItem={(s) => (
-              <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+              <div className="adm-dragrow-inner">
                 <span className="adm-chip adm-num">{two(s.stepNumber)}</span>
                 <div className="adm-item-main">
-                  <p className="adm-item-title">{s.titleAr}</p>
+                  <button
+                    type="button"
+                    className="adm-item-open adm-item-title"
+                    onClick={() => openEdit(s)}
+                  >
+                    {s.titleAr}
+                  </button>
                   {s.descriptionAr && <p className="adm-item-sub">{s.descriptionAr}</p>}
                   <span className="adm-item-meta">
                     {!s.isVisible && <span>مخفية عن الموقع</span>}
@@ -217,10 +257,20 @@ export default function ProcessStepsSection({ toast, confirm, newNonce }: Sectio
                     onChange={(v) => setVisible(s, v)}
                     label={`إظهار «${s.titleAr}» على الموقع`}
                   />
-                  <button className="adm-link" onClick={() => openEdit(s)}>
-                    تعديل
+                  <button
+                    type="button"
+                    className="adm-link"
+                    onClick={() => openEdit(s)}
+                    aria-label={`تحرير «${s.titleAr}»`}
+                  >
+                    تحرير
                   </button>
-                  <button className="adm-link adm-danger" onClick={() => remove(s)}>
+                  <button
+                    type="button"
+                    className="adm-link adm-danger"
+                    onClick={() => remove(s)}
+                    aria-label={`حذف «${s.titleAr}»`}
+                  >
                     حذف
                   </button>
                 </div>
@@ -232,19 +282,19 @@ export default function ProcessStepsSection({ toast, confirm, newNonce }: Sectio
 
       <Dialog
         open={editing !== null}
-        onClose={() => setEditing(null)}
-        title={editing?.id === null ? "خطوة جديدة" : "تعديل الخطوة"}
+        onClose={() => void closeEditor()}
+        title={editing?.id === null ? "خطوة جديدة" : "تحرير الخطوة"}
         subtitle="رقم الخطوة يُحسَب من ترتيبها في القائمة."
         footer={
           <>
             <button
               className="btn btn-gold"
               onClick={save}
-              disabled={saving || !editing?.draft.titleAr.trim()}
+              disabled={saving}
             >
               {saving ? "جارٍ الحفظ…" : "حفظ"}
             </button>
-            <button className="adm-link" onClick={() => setEditing(null)}>
+            <button className="adm-link" onClick={() => void closeEditor()}>
               إلغاء
             </button>
           </>
@@ -255,6 +305,7 @@ export default function ProcessStepsSection({ toast, confirm, newNonce }: Sectio
             <BilingualField
               label="العنوان"
               required
+              error={titleError}
               valueAr={editing.draft.titleAr}
               valueEn={editing.draft.titleEn}
               onAr={(v) => patch({ titleAr: v })}

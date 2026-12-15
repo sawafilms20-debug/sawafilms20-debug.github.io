@@ -44,10 +44,17 @@
       btn.textContent = "جارٍ الإرسال…";
       status.textContent = "";
       status.className = "cf-status";
+      // Where this visit began (track.js), so the inbox can say what brought it.
+      var src = {};
+      try {
+        src = (window.rkSource && window.rkSource()) || {};
+      } catch (e) {}
+      var payload = { name: name, email: email, message: message, source: "homepage" };
+      for (var k in src) if (Object.prototype.hasOwnProperty.call(src, k)) payload[k] = src[k];
       fetch(ENDPOINT, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: name, email: email, message: message, source: "homepage" }),
+        body: JSON.stringify(payload),
       })
         .then(function (r) {
           return r
@@ -61,6 +68,10 @@
         })
         .then(function (res) {
           if (res.ok) {
+            // Counted only once the inbox has it, never on a bare submit.
+            try {
+              if (window.rkTrack) window.rkTrack("enquiry_sent", { form: "homepage" });
+            } catch (e) {}
             form.reset();
             status.textContent = "وصلتني رسالتك ✓ سأردّ عليك قريبًا.";
             status.className = "cf-status ok";

@@ -2,10 +2,12 @@ import { NextResponse } from "next/server";
 import { hasDb, ensureSchema, q } from "@/lib/db";
 import { clientIp, publicCorsHeaders as corsHeaders } from "@/lib/net";
 import { rateLimit } from "@/lib/rateLimit";
+import { isSelfHost } from "@/lib/analyticsLabels";
 
-// Public analytics ingest. The site's track.js posts pageviews + events here;
-// the server enriches with device/browser/OS (from UA) and country/city (from IP),
-// then stores a row. CORS-open to the site origins.
+// Public analytics ingest. The site's track.js posts pageviews, 'leave' pings
+// (visible seconds and scroll depth) and events here; the server drops bots,
+// enriches with device/browser/OS (from UA) and country/city (from IP), then
+// stores a row. CORS-open to the site origins.
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -49,29 +51,96 @@ function parseUA(ua: string) {
   return { device, browser, os };
 }
 
-const geoCache = new Map<string, { country: string; city: string; at: number }>();
-async function geo(ip: string): Promise<{ country: string; city: string }> {
-  if (!ip || ip === "unknown" || /^(127\.|10\.|192\.168\.|::1|172\.(1[6-9]|2\d|3[01])\.)/.test(ip))
-    return { country: "Unknown", city: "" };
+/* Country and city from the visitor's address.
+
+   ip-api's free tier answers plain http only; over https it returns 403 and
+   every visit was stored as unknown. ipwho.is answers https for free, and
+   https matters here: the request carries a visitor's IP address, and on
+   plaintext every hop between here and the lookup can read it. A proxy that
+   already knows the country (Cloudflare and similar) is asked first, and
+   answers are cached so a reader's ten pages cost one lookup.
+
+   `country` holds the ISO code ("SA"); the admin turns it into an Arabic name.
+   Older rows hold English names, which the labels also understand. */
+type Geo = { country: string; city: string };
+const UNKNOWN: Geo = { country: "Unknown", city: "" };
+const geoCache = new Map<string, Geo & { at: number }>();
+const GEO_TTL = 24 * 3600 * 1000;
+const GEO_MISS_TTL = 10 * 60 * 1000;
+
+function remember(ip: string, g: Geo, ttl: number): Geo {
+  if (geoCache.size > 5000) geoCache.clear();
+  geoCache.set(ip, { ...g, at: Date.now() - (GEO_TTL - ttl) });
+  return g;
+}
+
+async function geo(req: Request, ip: string): Promise<Geo> {
+  const hdr = (req.headers.get("cf-ipcountry") || req.headers.get("x-vercel-ip-country") || "").toUpperCase();
+  if (/^[A-Z]{2}$/.test(hdr) && hdr !== "XX" && hdr !== "T1") {
+    const city = req.headers.get("x-vercel-ip-city") || req.headers.get("cf-ipcity") || "";
+    return { country: hdr, city: safeDecode(city).slice(0, 80) };
+  }
+  if (
+    !ip ||
+    ip === "unknown" ||
+    /^(127\.|10\.|192\.168\.|169\.254\.|::1$|fc|fd|fe80:|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/i.test(ip)
+  )
+    return UNKNOWN;
   const cached = geoCache.get(ip);
-  if (cached && Date.now() - cached.at < 24 * 3600 * 1000) return cached;
+  if (cached && Date.now() - cached.at < GEO_TTL) return { country: cached.country, city: cached.city };
   try {
-    // https, not http: this request carries a visitor's IP address, and on
-    // plaintext every hop between here and the lookup can read it.
-    const r = await fetch(`https://ip-api.com/json/${ip}?fields=country,city`, {
-      signal: AbortSignal.timeout(1500),
-    });
+    const r = await fetch(
+      `https://ipwho.is/${encodeURIComponent(ip)}?fields=success,country_code,city`,
+      { signal: AbortSignal.timeout(1500), headers: { Accept: "application/json" } }
+    );
     if (r.ok) {
-      const j = await r.json();
-      const val = { country: j.country || "Unknown", city: j.city || "", at: Date.now() };
-      geoCache.set(ip, val);
-      if (geoCache.size > 5000) geoCache.clear();
-      return val;
+      const j = (await r.json()) as { success?: boolean; country_code?: string; city?: string };
+      if (j.success && j.country_code && /^[A-Z]{2}$/i.test(j.country_code)) {
+        return remember(
+          ip,
+          { country: j.country_code.toUpperCase(), city: String(j.city || "").slice(0, 80) },
+          GEO_TTL
+        );
+      }
     }
   } catch {
     /* ignore */
   }
-  return { country: "Unknown", city: "" };
+  // A failed lookup is retried, but not on every pageview of the same reader.
+  return remember(ip, UNKNOWN, GEO_MISS_TTL);
+}
+
+function safeDecode(v: string): string {
+  try {
+    return decodeURIComponent(v);
+  } catch {
+    return v;
+  }
+}
+
+/* Crawlers, link previewers and test tools. Googlebot runs JavaScript and so
+   runs track.js; its user agent also says Chrome and, for the smartphone
+   crawler, Android Mobile, so without this it is counted as a phone reader. */
+const BOT_UA =
+  /(?<!cu)bot\b|bot\/|crawl|spider|slurp|bingpreview|mediapartners|adsbot|headless|lighthouse|pagespeed|gtmetrix|pingdom|uptime|monitor|facebookexternalhit|facebookcatalog|meta-externalagent|linkedinbot|embedly|quora link preview|whatsapp|telegrambot|discordbot|slackbot|skypeuripreview|vkshare|preview|python|curl|wget|axios|node-fetch|undici|go-http-client|okhttp|java\/|libwww|httpclient|phantomjs|puppeteer|playwright|selenium|chrome-lighthouse|ahrefs|semrush|mj12|dotbot|petalbot|bytespider|gptbot|claudebot|ccbot|perplexity|applebot|yandexbot|baiduspider|duckduckbot|sogou|exabot|ia_archiver|archive\.org/i;
+
+function isBot(ua: string): boolean {
+  return !ua || ua.length < 20 || BOT_UA.test(ua);
+}
+
+/* The referrer's host, or null when there is none worth keeping. The site's
+   own hosts are internal clicks, not sources. Android apps send
+   android-app://<package>/, which is kept as the package name. */
+function referrerHost(ref: string | null): string | null {
+  if (!ref) return null;
+  let host: string;
+  try {
+    host = new URL(ref).hostname.toLowerCase().replace(/^www\./, "");
+  } catch {
+    return null;
+  }
+  if (!host || isSelfHost(host)) return null;
+  return host.slice(0, 200);
 }
 
 const clip = (v: unknown, n: number) => (typeof v === "string" ? v : "").slice(0, n) || null;
@@ -90,32 +159,40 @@ export async function POST(req: Request) {
     return new NextResponse(null, { status: 204, headers });
   }
 
+  const ua = req.headers.get("user-agent") || "";
+  if (isBot(ua)) return new NextResponse(null, { status: 204, headers });
+
+  /* track.js sends text/plain so its beacon never needs a CORS preflight;
+     older copies still cached in visitors' browsers send application/json.
+     Both are the same JSON text. */
   let b: Record<string, unknown> = {};
   try {
-    b = await req.json();
+    const text = await req.text();
+    if (text.length > 16_000) return new NextResponse(null, { status: 204, headers });
+    const parsed: unknown = JSON.parse(text);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("shape");
+    b = parsed as Record<string, unknown>;
   } catch {
     return new NextResponse(null, { status: 204, headers });
   }
 
-  const type = b.type === "event" ? "event" : "pageview";
+  // An unknown type is dropped, not stored as a pageview: a new kind of ping
+  // must never inflate the view count.
+  const type = b.type === "event" || b.type === "leave" || b.type === "pageview" ? b.type : null;
+  if (!type) return new NextResponse(null, { status: 204, headers });
   const sid = clip(b.sid, 60) || "anon";
   const vid = clip(b.vid, 60) || "anon";
-  const ua = req.headers.get("user-agent") || "";
   const { device, browser, os } = parseUA(ua);
-
 
   try {
     await ensureSchema();
-    const { country, city } = await geo(ip);
-    let host: string | null = null;
-    const ref = clip(b.referrer, 300);
-    if (ref) {
-      try {
-        host = new URL(ref).hostname.replace(/^www\./, "");
-      } catch {
-        host = null;
-      }
-    }
+    // Locations are read from pageviews only, so only they pay for a lookup.
+    const { country, city } = type === "pageview" ? await geo(req, ip) : { country: null, city: null };
+    const host = type === "pageview" ? referrerHost(clip(b.referrer, 300)) : null;
+    const duration =
+      typeof b.duration === "number" && Number.isFinite(b.duration)
+        ? Math.max(0, Math.min(Math.round(b.duration), 86400))
+        : null;
     await q(
       `INSERT INTO events
         (session_id, visitor_id, type, path, referrer_host, device, browser, os, country, city, event_name, utm_source, utm_medium, utm_campaign, duration, event_data)
@@ -135,7 +212,7 @@ export async function POST(req: Request) {
         clip(b.utm_source, 80),
         clip(b.utm_medium, 80),
         clip(b.utm_campaign, 80),
-        typeof b.duration === "number" ? Math.min(b.duration, 86400) : null,
+        duration,
         safeEventData(b.data),
       ]
     );

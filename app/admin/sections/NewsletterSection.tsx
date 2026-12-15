@@ -5,6 +5,7 @@ import { rpc, RpcError } from "../rpc";
 import type { SectionProps } from "../types";
 import {
   EmptyState,
+  LoadError,
   Loading,
   Pagination,
   Toggle,
@@ -199,17 +200,10 @@ export default function NewsletterSection({ toast, confirm }: SectionProps) {
         </button>
       </Toolbar>
 
-      {error && (
-        <p className="adm-err" role="alert">
-          {error}{" "}
-          <button type="button" className="adm-link" onClick={reload}>
-            إعادة المحاولة
-          </button>
-        </p>
-      )}
-
       {loading ? (
         <Loading label="جارٍ تحميل المشتركين…" />
+      ) : error ? (
+        <LoadError message={error} onRetry={reload} />
       ) : items.length === 0 ? (
         query ? (
           <EmptyState

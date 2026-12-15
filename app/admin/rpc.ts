@@ -16,6 +16,47 @@ export class RpcError extends Error {
   }
 }
 
+/* Session loss.
+
+   A 401 is not proof the session is gone: a wrong current password on
+   «تغيير كلمة المرور» is a 401 too. So a 401 only triggers a check of
+   auth.me, and listeners hear about it when that check says nobody is signed
+   in. Concurrent 401s share one check. */
+
+type SessionListener = () => void;
+const sessionListeners = new Set<SessionListener>();
+let sessionCheck: Promise<void> | null = null;
+
+/** Called when the server no longer recognises the session. Returns an unsubscribe. */
+export function onSessionExpired(fn: SessionListener): () => void {
+  sessionListeners.add(fn);
+  return () => {
+    sessionListeners.delete(fn);
+  };
+}
+
+function checkSession() {
+  if (sessionCheck) return;
+  sessionCheck = (async () => {
+    try {
+      const res = await fetch("/api/rk/auth/me", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      });
+      const payload = (await res.json().catch(() => ({}))) as { data?: { user?: unknown } };
+      if (res.ok && payload.data && !payload.data.user) {
+        sessionListeners.forEach((fn) => fn());
+      }
+    } catch {
+      /* offline: the failing call already says so */
+    } finally {
+      sessionCheck = null;
+    }
+  })();
+}
+
 export async function call<T = unknown>(
   router: string,
   procedure: string,
@@ -41,6 +82,9 @@ export async function call<T = unknown>(
   }
 
   if (!res.ok || payload.error) {
+    if (res.status === 401 && !(router === "auth" && procedure === "login")) {
+      checkSession();
+    }
     throw new RpcError(
       payload.error?.code || "HTTP_ERROR",
       payload.error?.message || `فشل الطلب (${res.status})`,

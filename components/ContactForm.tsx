@@ -16,6 +16,28 @@ function endpoint(): string {
     : "/api/leads";
 }
 
+/* track.js, when the page loaded it: where this visit began, and a way to
+   count the result once the server has accepted it. Both are optional; a
+   blocked tracker must never stop the form. */
+type Tracker = {
+  rkSource?: () => Record<string, string>;
+  rkTrack?: (name: string, data?: Record<string, string>) => void;
+};
+function visitSource(): Record<string, string> {
+  try {
+    return (window as Window & Tracker).rkSource?.() ?? {};
+  } catch {
+    return {};
+  }
+}
+function track(name: string, data?: Record<string, string>) {
+  try {
+    (window as Window & Tracker).rkTrack?.(name, data);
+  } catch {
+    /* analytics never breaks the form */
+  }
+}
+
 export default function ContactForm() {
   const [status, setStatus] = useState<"idle" | "sending" | "ok" | "err">("idle");
   const [error, setError] = useState("");
@@ -52,10 +74,11 @@ export default function ContactForm() {
       const res = await fetch(endpoint(), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, email: value, message, source: "contact-page" }),
+        body: JSON.stringify({ ...visitSource(), name, email: value, message, source: "contact-page" }),
       });
       const j = (await res.json().catch(() => ({}))) as { error?: string };
       if (res.ok) {
+        track("enquiry_sent", { form: "contact-page" });
         form.reset();
         setEmail("");
         setSuggestion(null);

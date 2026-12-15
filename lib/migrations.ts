@@ -563,4 +563,124 @@ export const MIGRATIONS: Migration[] = [
        WHERE "pendingReview" AND "isVisible";
     `,
   },
+
+  {
+    id: "020_analytics_depth_and_publish_runs",
+    sql: `
+      -- One row per publish to the live site, so the dashboard can say when
+      -- the site last changed and what is still waiting.
+      CREATE TABLE IF NOT EXISTS publish_runs (
+        id          SERIAL PRIMARY KEY,
+        "createdAt" TIMESTAMPTZ NOT NULL DEFAULT now(),
+        "commit"    TEXT,
+        articles    INT NOT NULL DEFAULT 0,
+        overrides   INT NOT NULL DEFAULT 0,
+        "byUser"    INT,
+        auto        BOOLEAN NOT NULL DEFAULT false
+      );
+      CREATE INDEX IF NOT EXISTS idx_events_visitor_ts ON events(visitor_id, ts);
+      CREATE INDEX IF NOT EXISTS idx_events_type_ts ON events(type, ts);
+
+      -- Where the visit that sent a message began (first pageview of that
+      -- visit, as track.js saw it). "refHost" is '' for a direct visit and
+      -- NULL when the form had no tracker to ask.
+      ALTER TABLE enquiries ADD COLUMN IF NOT EXISTS "utmMedium" VARCHAR(100);
+      ALTER TABLE enquiries ADD COLUMN IF NOT EXISTS "refHost"   VARCHAR(200);
+
+      -- Internal clicks were stored as referrals from the site itself. They
+      -- are not sources; the ingest now stores NULL for them.
+      UPDATE events SET referrer_host = NULL
+       WHERE referrer_host IN ('raheeqkanjo.com','www.raheeqkanjo.com',
+                               'rak-production.up.railway.app','localhost','127.0.0.1');
+    `,
+  },
+
+  {
+    id: "021_site_articles_autopublish_and_deletions",
+    sql: `
+      -- Which article pages the public site serves right now. A full publish
+      -- rewrites the set; a scheduled one adds to it. "liveAt" is when that
+      -- page last went out, so an article published on its own by the
+      -- scheduler is not reported as an unpublished change afterwards.
+      CREATE TABLE IF NOT EXISTS site_articles (
+        slug      TEXT PRIMARY KEY,
+        "liveAt"  TIMESTAMPTZ NOT NULL DEFAULT now()
+      );
+
+      -- Articles whose schedule promoted them and that the scheduler still
+      -- has to put on the site. Only these are published without her: an
+      -- article she switches to «منشور» herself waits for her own publish.
+      CREATE TABLE IF NOT EXISTS autopublish_queue (
+        "articleId" INT PRIMARY KEY REFERENCES articles(id) ON DELETE CASCADE,
+        "queuedAt"  TIMESTAMPTZ NOT NULL DEFAULT now()
+      );
+
+      -- A full publish moves the "last published" mark; a scheduled one only
+      -- carries its own articles and must not hide the rest of her edits.
+      ALTER TABLE publish_runs ADD COLUMN IF NOT EXISTS scope TEXT NOT NULL DEFAULT 'full';
+
+      -- A deleted row leaves no "updatedAt" behind, so without this deleting
+      -- a live article or resetting a page's text was never counted as
+      -- waiting for a publish, and the header said the site was up to date.
+      CREATE TABLE IF NOT EXISTS publish_deletions (
+        id          SERIAL PRIMARY KEY,
+        kind        TEXT NOT NULL,
+        "deletedAt" TIMESTAMPTZ NOT NULL DEFAULT now()
+      );
+      CREATE INDEX IF NOT EXISTS idx_publish_deletions_at ON publish_deletions("deletedAt");
+
+      CREATE OR REPLACE FUNCTION rk_note_deletion() RETURNS trigger AS $$
+      DECLARE
+        last_full TIMESTAMPTZ;
+        created   TIMESTAMPTZ;
+      BEGIN
+        IF TG_TABLE_NAME = 'articles' THEN
+          -- Only a page the site actually serves has to be taken down.
+          IF NOT EXISTS (SELECT 1 FROM site_articles WHERE slug = OLD.slug) THEN
+            RETURN OLD;
+          END IF;
+        ELSE
+          -- A row made and removed since the last publish never reached the site.
+          SELECT max("createdAt") INTO last_full FROM publish_runs
+           WHERE "commit" IS NOT NULL AND scope = 'full';
+          created := NULLIF(to_jsonb(OLD)->>'createdAt', '')::timestamptz;
+          IF last_full IS NOT NULL AND created IS NOT NULL AND created > last_full THEN
+            RETURN OLD;
+          END IF;
+        END IF;
+        INSERT INTO publish_deletions (kind) VALUES (TG_ARGV[0]);
+        RETURN OLD;
+      END;
+      $$ LANGUAGE plpgsql;
+
+      DROP TRIGGER IF EXISTS trg_articles_deleted ON articles;
+      CREATE TRIGGER trg_articles_deleted AFTER DELETE ON articles
+        FOR EACH ROW EXECUTE FUNCTION rk_note_deletion('articles');
+      DROP TRIGGER IF EXISTS trg_page_content_deleted ON page_content;
+      CREATE TRIGGER trg_page_content_deleted AFTER DELETE ON page_content
+        FOR EACH ROW EXECUTE FUNCTION rk_note_deletion('pageText');
+      DROP TRIGGER IF EXISTS trg_services_deleted ON services;
+      CREATE TRIGGER trg_services_deleted AFTER DELETE ON services
+        FOR EACH ROW EXECUTE FUNCTION rk_note_deletion('services');
+      DROP TRIGGER IF EXISTS trg_process_steps_deleted ON process_steps;
+      CREATE TRIGGER trg_process_steps_deleted AFTER DELETE ON process_steps
+        FOR EACH ROW EXECUTE FUNCTION rk_note_deletion('steps');
+      DROP TRIGGER IF EXISTS trg_seo_settings_deleted ON seo_settings;
+      CREATE TRIGGER trg_seo_settings_deleted AFTER DELETE ON seo_settings
+        FOR EACH ROW EXECUTE FUNCTION rk_note_deletion('seo');
+
+      -- First guess at what is live: every article published before the last
+      -- recorded publish, or every published one when none is recorded (the
+      -- site was published before runs were recorded). The next publish
+      -- replaces the guess with the real set.
+      INSERT INTO site_articles (slug, "liveAt")
+      SELECT a.slug,
+             COALESCE((SELECT max("createdAt") FROM publish_runs WHERE "commit" IS NOT NULL), now())
+        FROM articles a
+       WHERE a.status = 'published' AND a."publishedAt" IS NOT NULL
+         AND a."publishedAt" <= COALESCE(
+               (SELECT max("createdAt") FROM publish_runs WHERE "commit" IS NOT NULL), now())
+      ON CONFLICT (slug) DO NOTHING;
+    `,
+  },
 ];

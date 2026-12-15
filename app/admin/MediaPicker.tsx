@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { rpc, RpcError, uploadFile } from "./rpc";
-import { Dialog, EmptyState, Loading, formatBytes } from "./ui";
+import { Dialog, EmptyState, LoadError, Loading, formatBytes } from "./ui";
 import { IconPlus, IconTrash } from "./icons";
 
 /* Choosing an image, anywhere in the dashboard.
@@ -162,9 +162,15 @@ export function MediaPicker({
         }}
         onError={onError}
       />
-      {error && <p className="adm-err">{error}</p>}
+      {error && all.length > 0 && (
+        <p className="adm-err" role="alert">
+          {error}
+        </p>
+      )}
       {loading && !all.length ? (
         <Loading />
+      ) : error && !all.length ? (
+        <LoadError message={error} onRetry={() => reload()} />
       ) : all.length ? (
         <div className="adm-media-grid">
           {all.map((a) => (

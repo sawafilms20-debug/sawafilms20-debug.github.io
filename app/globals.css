@@ -9,6 +9,11 @@
   --gold-text:#815d19;
   --gold-soft:#e7d3a0;
   --line:#e4dccd;
+  /* Dashboard-only: field edges and filled gold that carries white text.
+     --line is a hairline at 1.2:1, too faint to show where a box starts;
+     white on --gold measures 2.5:1. These clear 3:1 and 4.5:1. */
+  --line-strong:#958870;
+  --gold-action:#8f6a1e;
   --sand:#efe7d6;
   --ease:cubic-bezier(.16,1,.3,1);
 }
@@ -748,7 +753,7 @@ div.prose a:hover,div.prose a:focus-visible{text-decoration-color:var(--gold)}
   width:100%;font-family:inherit;font-size:16px;color:var(--ink);background:var(--ivory);
   border:1.5px solid var(--line);border-radius:12px;padding:13px 16px;transition:border-color .18s ease-out;
 }
-.adm-login input:focus{outline:none;border-color:var(--gold)}
+.adm-login input:focus{outline:none;border-color:var(--gold-text);box-shadow:0 0 0 3px rgba(129,93,25,.18)}
 .adm-login .btn{width:100%;margin-top:16px;border:none;cursor:pointer;font-family:inherit;padding:13px 22px;font-size:15px}
 .adm-login-more{margin-top:14px;font-size:13.5px;color:var(--muted)}
 .adm-login-more summary{cursor:pointer}
@@ -766,7 +771,7 @@ div.prose a:hover,div.prose a:focus-visible{text-decoration-color:var(--gold)}
 /* ---------- shell ---------- */
 .adm-app{display:grid;grid-template-columns:248px 1fr;min-height:100vh;background:var(--ivory)}
 .adm-side{
-  position:sticky;top:0;align-self:start;height:100vh;display:flex;flex-direction:column;
+  position:sticky;top:0;align-self:start;height:100vh;height:100dvh;display:flex;flex-direction:column;
   gap:10px;padding:20px 14px;background:var(--paper);border-inline-end:1px solid var(--line);
   overflow-y:auto;z-index:40;
 }
@@ -788,7 +793,7 @@ div.prose a:hover,div.prose a:focus-visible{text-decoration-color:var(--gold)}
   padding:9px 11px;border-radius:12px;transition:background-color .15s ease-out,color .15s ease-out;
 }
 .adm-nav-item:hover{background:var(--sand)}
-.adm-nav-item.active{background:linear-gradient(135deg,var(--gold) 0%,var(--gold-deep) 100%);color:#fffdf8}
+.adm-nav-item.active{background:linear-gradient(135deg,var(--gold-action) 0%,var(--gold-text) 100%);color:#fffdf8}
 .adm-nav-icon{display:flex;width:18px;flex:0 0 18px;opacity:.9}
 .adm-nav-icon svg{width:18px;height:18px}
 .adm-nav-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -836,7 +841,7 @@ div.prose a:hover,div.prose a:focus-visible{text-decoration-color:var(--gold)}
 /* The sign-in screen is .adm-shell, not .adm-app — scoping the variants to
    .adm-app alone left its only button unstyled. */
 .adm-app .btn-gold,.adm-login .btn-gold,.adm-dialog .btn-gold{
-  background:linear-gradient(135deg,var(--gold) 0%,var(--gold-deep) 100%);color:#fffdf8;border:none;
+  background:linear-gradient(135deg,var(--gold-action) 0%,var(--gold-text) 100%);color:#fffdf8;border:none;
 }
 .adm-app .btn-ghost,.adm-login .btn-ghost,.adm-dialog .btn-ghost{
   background:var(--paper);color:var(--gold-text);border-color:var(--gold-soft);
@@ -860,7 +865,7 @@ div.prose a:hover,div.prose a:focus-visible{text-decoration-color:var(--gold)}
 .adm-icon-btn:disabled{opacity:.4;cursor:default}
 
 .adm-app :focus-visible,.adm-login :focus-visible,.adm-dialog :focus-visible{
-  outline:2px solid var(--gold);outline-offset:2px;border-radius:8px;
+  outline:2px solid var(--gold-text);outline-offset:2px;border-radius:8px;
 }
 
 /* ---------- panels ---------- */
@@ -927,9 +932,9 @@ div.prose a:hover,div.prose a:focus-visible{text-decoration-color:var(--gold)}
 .adm-search svg{position:absolute;inset-inline-start:12px;top:50%;transform:translateY(-50%);width:16px;height:16px;color:var(--muted)}
 .adm-search input{
   width:100%;font-family:inherit;font-size:14px;color:var(--ink);background:var(--paper);
-  border:1px solid var(--line);border-radius:12px;padding:9px 38px 9px 14px;
+  border:1px solid var(--line-strong);border-radius:12px;padding:9px 38px 9px 14px;
 }
-.adm-search input:focus{outline:none;border-color:var(--gold)}
+.adm-search input:focus{outline:none;border-color:var(--gold-text);box-shadow:0 0 0 3px rgba(129,93,25,.18)}
 .adm-segmented{display:inline-flex;background:var(--paper);border:1px solid var(--line);border-radius:12px;padding:3px;gap:2px}
 .adm-segmented button{
   font-family:inherit;font-size:13px;font-weight:700;color:var(--muted);background:none;border:none;
@@ -971,16 +976,21 @@ div.prose a:hover,div.prose a:focus-visible{text-decoration-color:var(--gold)}
 
 /* ---------- fields ---------- */
 .adm-field{display:grid;gap:6px;margin-bottom:14px}
-.adm-field-label{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+/* No letter-spacing: spaced-out Arabic breaks the joins between letters. */
+.adm-field-label{font-size:12.5px;font-weight:700;color:var(--ink)}
 .adm-field-label-soft{opacity:.8;text-transform:none;letter-spacing:0;font-size:12px}
 .adm-field-hint{font-size:12.5px;color:var(--muted);font-weight:400}
+.adm-field-error{font-size:13px;font-weight:700;color:#a3352f}
+.adm-field.has-error input,.adm-field.has-error textarea,.adm-field.has-error select,
+.adm-field.has-error .adm-ed-box,.adm-field.has-error .adm-rt{border-color:#a3352f}
 .adm-req{color:var(--gold-deep);font-style:normal}
 .adm-field input,.adm-field textarea,.adm-field select,.adm-palette-input{
   width:100%;font-family:inherit;font-size:15px;color:var(--ink);background:var(--ivory);
-  border:1.5px solid var(--line);border-radius:12px;padding:11px 14px;transition:border-color .15s ease-out;
+  border:1.5px solid var(--line-strong);border-radius:12px;padding:11px 14px;
+  transition:border-color .15s ease-out,box-shadow .15s ease-out;
 }
 .adm-field textarea{resize:vertical;line-height:1.85;min-height:80px}
-.adm-field input:focus,.adm-field textarea:focus,.adm-field select:focus,.adm-palette-input:focus{outline:none;border-color:var(--gold)}
+.adm-field input:focus,.adm-field textarea:focus,.adm-field select:focus,.adm-palette-input:focus{outline:none;border-color:var(--gold-text);box-shadow:0 0 0 3px rgba(129,93,25,.18)}
 .adm-field input:disabled,.adm-field textarea:disabled{opacity:.6}
 .adm-field input[dir="ltr"],.adm-field textarea[dir="ltr"]{text-align:left}
 /* the writing box for formatted site strings — see app/admin/RichText.tsx */
@@ -995,10 +1005,10 @@ div.prose a:hover,div.prose a:focus-visible{text-decoration-color:var(--gold)}
 .adm-rt-tip{font-size:11.5px;color:var(--muted)}
 .adm-rt{
   width:100%;min-height:76px;font-family:inherit;font-size:15px;line-height:1.9;
-  color:var(--ink);background:var(--ivory);border:1.5px solid var(--line);
-  border-radius:12px;padding:11px 14px;transition:border-color .15s ease-out;
+  color:var(--ink);background:var(--ivory);border:1.5px solid var(--line-strong);
+  border-radius:12px;padding:11px 14px;transition:border-color .15s ease-out,box-shadow .15s ease-out;
 }
-.adm-rt:focus{outline:none;border-color:var(--gold)}
+.adm-rt:focus{outline:none;border-color:var(--gold-text);box-shadow:0 0 0 3px rgba(129,93,25,.18)}
 /* the emphasis renders as the site renders it, so the box shows the result
    rather than the markup that produces it */
 .adm-rt em{font-style:normal;color:var(--gold-deep)}
@@ -1018,7 +1028,7 @@ div.prose a:hover,div.prose a:focus-visible{text-decoration-color:var(--gold)}
    coordinates, so the plot is drawn oldest-left everywhere and the overlay has
    to agree with it. */
 .adm-trend-plot{position:relative;cursor:crosshair;border-radius:10px;direction:ltr}
-.adm-trend-plot:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
+.adm-trend-plot:focus-visible{outline:2px solid var(--gold-text);outline-offset:3px}
 .adm-trend-plot svg{display:block;width:100%;height:auto}
 .adm-trend-tip{
   position:absolute;top:6px;transform:translateX(-50%);pointer-events:none;
@@ -1095,7 +1105,7 @@ div.prose a:hover,div.prose a:focus-visible{text-decoration-color:var(--gold)}
   padding:5px 11px;cursor:pointer;transition:background-color .15s ease-out,color .15s ease-out;
 }
 .adm-ed-btn:hover{background:var(--sand);color:var(--espresso)}
-.adm-ed-btn.on{background:linear-gradient(135deg,var(--gold) 0%,var(--gold-deep) 100%);border-color:transparent;color:#fffdf8}
+.adm-ed-btn.on{background:linear-gradient(135deg,var(--gold-action) 0%,var(--gold-text) 100%);border-color:transparent;color:#fffdf8}
 .adm-ed-btn b,.adm-ed-btn i{font-weight:800}
 .adm-ed-sep{width:1px;height:18px;background:var(--line);margin:0 3px}
 .adm-ed-plain{
@@ -1109,10 +1119,10 @@ div.prose a:hover,div.prose a:focus-visible{text-decoration-color:var(--gold)}
 .adm-ed-link input{flex:1;min-width:180px}
 .adm-ed-box{
   width:100%;min-height:340px;font-family:inherit;font-size:16px;line-height:1.95;
-  color:var(--ink);background:var(--ivory);border:1.5px solid var(--line);
-  border-radius:12px;padding:16px 18px;transition:border-color .15s ease-out;
+  color:var(--ink);background:var(--ivory);border:1.5px solid var(--line-strong);
+  border-radius:12px;padding:16px 18px;transition:border-color .15s ease-out,box-shadow .15s ease-out;
 }
-.adm-ed-box:focus{outline:none;border-color:var(--gold)}
+.adm-ed-box:focus{outline:none;border-color:var(--gold-text);box-shadow:0 0 0 3px rgba(129,93,25,.18)}
 .adm-ed-box > :first-child{margin-top:0}
 .adm-ed-box p{margin:0 0 1em}
 .adm-ed-box h2{font-family:var(--font-messiri),serif;font-size:22px;font-weight:700;color:var(--espresso);margin:1.4em 0 .5em;line-height:1.5}
@@ -1131,10 +1141,10 @@ div.prose a:hover,div.prose a:focus-visible{text-decoration-color:var(--gold)}
 .adm-field-en input,.adm-field-en textarea{background:var(--paper);font-size:14px}
 .adm-add-en{font-size:12.5px;padding:2px 4px}
 .adm-toggle{
-  width:40px;height:23px;border-radius:999px;border:1px solid var(--line);background:var(--sand);
+  width:40px;height:23px;border-radius:999px;border:1px solid var(--line-strong);background:var(--sand);
   position:relative;cursor:pointer;padding:0;flex-shrink:0;transition:background-color .18s ease-out;
 }
-.adm-toggle.on{background:linear-gradient(135deg,var(--gold) 0%,var(--gold-deep) 100%);border-color:transparent}
+.adm-toggle.on{background:linear-gradient(135deg,var(--gold-action) 0%,var(--gold-text) 100%);border-color:transparent}
 .adm-toggle-knob{
   position:absolute;top:2px;inset-inline-start:2px;width:17px;height:17px;border-radius:50%;
   background:#fffdf8;box-shadow:0 1px 3px rgba(0,0,0,.18);transition:transform .18s ease-out;
@@ -1156,7 +1166,8 @@ div.prose a:hover,div.prose a:focus-visible{text-decoration-color:var(--gold)}
 .adm-dialog{
   width:100%;background:var(--paper);border:1px solid var(--line);border-radius:16px;
   box-shadow:0 24px 60px rgba(43,38,34,.18);display:flex;flex-direction:column;
-  max-height:calc(100vh - clamp(32px,10vh,120px));animation:adm-rise .2s ease-out;
+  max-height:calc(100vh - clamp(32px,10vh,120px));
+  max-height:calc(100dvh - clamp(32px,10dvh,120px));animation:adm-rise .2s ease-out;
 }
 .adm-dialog-head{
   display:flex;align-items:flex-start;justify-content:space-between;gap:14px;
@@ -1300,6 +1311,72 @@ div.prose a:hover,div.prose a:focus-visible{text-decoration-color:var(--gold)}
 }
 @media(prefers-reduced-motion:reduce){
   .adm-app *,.adm-dialog,.adm-dialog-scrim,.adm-toast{animation:none!important;transition:none!important}
+}
+
+/* ---------- shared row and form patterns ---------- */
+/* One way to open a row everywhere: its title is the button. */
+.adm-item-open{
+  background:none;border:0;padding:0;margin:0;font:inherit;color:inherit;
+  text-align:start;cursor:pointer;border-radius:6px;
+}
+/* .adm-item-open resets font, so the title's own size and colour come back here. */
+button.adm-item-title.adm-item-open{display:block;max-width:100%;font-size:15px;font-weight:700;color:var(--espresso);line-height:1.6}
+.adm-item-open:hover .adm-item-title,button.adm-item-title.adm-item-open:hover{
+  color:var(--gold-text);text-decoration:underline;text-underline-offset:4px;text-decoration-thickness:1px;
+}
+.adm-item-open:disabled{cursor:default}
+.adm-dragrow-inner{display:flex;align-items:center;gap:12px}
+
+.adm-savebar{
+  position:sticky;bottom:0;z-index:5;display:flex;gap:12px;align-items:center;flex-wrap:wrap;
+  margin-top:14px;padding:12px 16px;background:var(--paper);border:1px solid var(--line);
+  border-radius:14px;box-shadow:0 -6px 20px rgba(43,38,34,.06);
+  padding-bottom:max(12px,env(safe-area-inset-bottom));
+}
+.adm-load-error{border-style:solid;border-color:#f0cfcf;background:#fffafa}
+.adm-load-error h3{color:#a3352f}
+
+/* Phones: rows stack the actions under the text instead of squeezing the
+   title into a strip of broken words. */
+@media(max-width:600px){
+  .adm-item{flex-wrap:wrap}
+  .adm-item-main{flex:1 1 calc(100% - 40px)}
+  .adm-item-actions{width:100%;justify-content:flex-end;flex-wrap:wrap;gap:14px;padding-top:8px;border-top:1px solid var(--line)}
+  .adm-dragrow{flex-wrap:wrap}
+  .adm-dragrow-inner{flex-wrap:wrap}
+  .adm-dragrow-body{flex:1 1 calc(100% - 40px)}
+  .adm-drag-keys{margin-inline-start:auto}
+
+  /* Dialogs become full-screen sheets, so «حفظ» is always on screen. */
+  .adm-dialog-scrim{padding:0}
+  .adm-dialog{
+    max-width:none!important;height:100vh;height:100dvh;max-height:100vh;max-height:100dvh;
+    border-radius:0;border:none;
+  }
+  .adm-dialog-foot{border-radius:0;padding-bottom:max(14px,env(safe-area-inset-bottom))}
+}
+
+@media(max-width:768px){
+  /* iOS zooms the page into any field under 16px. */
+  .adm-field input,.adm-field textarea,.adm-field select,.adm-search input,.adm-rt,.adm-ed-box,
+  .adm-field-en input,.adm-field-en textarea,.adm-invite input{font-size:16px}
+  /* Up top, where they cannot cover a dialog's «حفظ». */
+  .adm-toasts{inset-block-start:12px;inset-block-end:auto}
+}
+
+/* Fingers, not cursors: every control at least 40px to aim at. */
+@media(pointer:coarse){
+  .adm-icon-btn{width:44px;height:44px}
+  .adm-drag-keys .adm-icon-btn{width:40px;height:40px}
+  button.adm-link{min-height:40px;padding:10px 8px;display:inline-flex;align-items:center}
+  .adm-checkbox{width:22px;height:22px}
+  .adm-toggle{width:48px;height:28px}
+  .adm-toggle-knob{width:22px;height:22px}
+  .adm-toggle.on .adm-toggle-knob{transform:translateX(-20px)}
+  [dir="ltr"] .adm-toggle.on .adm-toggle-knob{transform:translateX(20px)}
+  .adm-item-actions{gap:10px}
+  .adm-segmented button{min-height:40px}
+  .adm-toast-x{min-width:40px;min-height:40px}
 }
 
 /* ===== homepage contact form (posts to admin inbox) ===== */

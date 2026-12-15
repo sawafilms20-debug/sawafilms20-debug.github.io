@@ -33,6 +33,41 @@ export const ToastProvider = ToastContext.Provider;
 
 /* ------------------------------------------------------------------ dialog */
 
+/* Open dialogs, oldest first. A picker opened from an editor, or a confirm
+   opened from either, sits on top of the stack: only the top one answers
+   Escape and owns Tab, and everything under it is inert. One Escape used to
+   close the picker AND the editor beneath it, draft and all. */
+type Layer = { scrim: HTMLElement | null };
+const layers: Layer[] = [];
+let overflowBeforeDialogs = "";
+
+const FOCUSABLE =
+  'a[href],button:not([disabled]),input:not([disabled]):not([type=hidden]),select:not([disabled]),textarea:not([disabled]),[contenteditable="true"],[tabindex]:not([tabindex="-1"])';
+
+function syncLayers() {
+  const top = layers[layers.length - 1];
+  /* The page behind goes inert while any dialog is open. Toasts are left out:
+     an error that appears over a dialog still has to be closable. Only what
+     this code made inert is released, so a shell that marks its own closed
+     drawer inert keeps that. */
+  document.querySelectorAll<HTMLElement>(".adm-app > *:not(.adm-toasts)").forEach((el) => {
+    if (layers.length) {
+      if (!el.hasAttribute("inert")) {
+        el.setAttribute("inert", "");
+        el.dataset.dialogInert = "1";
+      }
+    } else if (el.dataset.dialogInert) {
+      el.removeAttribute("inert");
+      delete el.dataset.dialogInert;
+    }
+  });
+  for (const l of layers) {
+    if (!l.scrim) continue;
+    if (l === top) l.scrim.removeAttribute("inert");
+    else l.scrim.setAttribute("inert", "");
+  }
+}
+
 export function Dialog({
   open,
   onClose,
@@ -51,34 +86,92 @@ export function Dialog({
   width?: number;
 }) {
   const panelRef = useRef<HTMLDivElement>(null);
+  const scrimRef = useRef<HTMLDivElement>(null);
+  const layerRef = useRef<Layer | null>(null);
   const [mounted, setMounted] = useState(false);
+
+  /* Callers pass inline arrows, so onClose is a new function on every render.
+     Kept in a ref, it never re-runs the effect below — which used to refocus
+     the first field 30ms after every keystroke, so typing anywhere but the
+     title sent the next letters into the title. */
+  const closeRef = useRef(onClose);
+  useEffect(() => {
+    closeRef.current = onClose;
+  });
 
   useEffect(() => setMounted(true), []);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || !mounted) return;
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const layer: Layer = { scrim: scrimRef.current };
+    layerRef.current = layer;
+    if (!layers.length) {
+      overflowBeforeDialogs = document.body.style.overflow;
+      document.body.style.overflow = "hidden";
+    }
+    layers.push(layer);
+    syncLayers();
+
     const onKey = (e: KeyboardEvent) => {
+      if (layers[layers.length - 1] !== layer) return;
       if (e.key === "Escape") {
-        e.stopPropagation();
-        onClose();
+        if (e.isComposing) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        closeRef.current();
+        return;
+      }
+      if (e.key !== "Tab") return;
+      const panel = panelRef.current;
+      if (!panel) return;
+      const items = Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
+        (el) => el.getClientRects().length > 0
+      );
+      if (!items.length) {
+        e.preventDefault();
+        panel.focus();
+        return;
+      }
+      const first = items[0];
+      const last = items[items.length - 1];
+      const active = document.activeElement;
+      const inside = !!active && panel.contains(active);
+      if (e.shiftKey && (!inside || active === first || active === panel)) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && (!inside || active === last)) {
+        e.preventDefault();
+        first.focus();
       }
     };
     document.addEventListener("keydown", onKey);
-    const previous = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
+
     // Focus the first real field, so typing starts where the operator expects.
     const t = setTimeout(() => {
-      const first = panelRef.current?.querySelector<HTMLElement>(
+      const panel = panelRef.current;
+      if (!panel || panel.contains(document.activeElement)) return;
+      const first = panel.querySelector<HTMLElement>(
         "input:not([type=hidden]):not([disabled]), textarea:not([disabled]), select:not([disabled])"
       );
-      (first ?? panelRef.current)?.focus();
+      (first ?? panel).focus();
     }, 30);
+
     return () => {
-      document.removeEventListener("keydown", onKey);
-      document.body.style.overflow = previous;
       clearTimeout(t);
+      document.removeEventListener("keydown", onKey);
+      const i = layers.indexOf(layer);
+      if (i >= 0) layers.splice(i, 1);
+      layerRef.current = null;
+      if (!layers.length) document.body.style.overflow = overflowBeforeDialogs;
+      syncLayers();
+      // Back to the button that opened it, so the next Tab continues from the
+      // row she was on instead of the top of the page.
+      if (opener && opener.isConnected && !opener.closest("[inert]")) {
+        opener.focus({ preventScroll: true });
+      }
     };
-  }, [open, onClose]);
+  }, [open, mounted]);
 
   if (!open || !mounted) return null;
 
@@ -91,8 +184,11 @@ export function Dialog({
     <div
       className="adm-dialog-scrim"
       role="presentation"
+      ref={scrimRef}
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target !== e.currentTarget) return;
+        if (layers[layers.length - 1] !== layerRef.current) return;
+        closeRef.current();
       }}
     >
       <div
@@ -109,7 +205,12 @@ export function Dialog({
             <h2>{title}</h2>
             {subtitle && <p>{subtitle}</p>}
           </div>
-          <button type="button" className="adm-icon-btn" onClick={onClose} aria-label="إغلاق">
+          <button
+            type="button"
+            className="adm-icon-btn"
+            onClick={() => closeRef.current()}
+            aria-label="إغلاق"
+          >
             <IconClose />
           </button>
         </header>
@@ -216,6 +317,89 @@ export function useConfirm() {
   return { confirm, confirmElement: element };
 }
 
+/* ---------------------------------------------------------- unsaved edits */
+
+/** The one question every editor asks before throwing typing away. */
+export function confirmDiscard(
+  confirm: (message: string, opts?: { confirmLabel?: string; danger?: boolean }) => Promise<ConfirmAnswer>,
+  message = "لديك تعديلات لم تُحفظ بعد. هل تغلقين وتتركينها؟"
+): Promise<boolean> {
+  return confirm(message, { confirmLabel: "أغلقي دون حفظ", danger: true }).then((a) => a === true);
+}
+
+const unsavedOwners = new Set<symbol>();
+
+/** True while any mounted screen holds edits it has not saved. The shell reads
+ *  this before switching sections; a section cannot veto its own unmount. */
+export function hasUnsavedChanges(): boolean {
+  return unsavedOwners.size > 0;
+}
+
+/** Registers unsaved work: the browser asks before a reload or tab close, and
+ *  hasUnsavedChanges() reports it to whoever is about to navigate away. */
+export function useUnsavedChanges(dirty: boolean) {
+  useEffect(() => {
+    if (!dirty) return;
+    const owner = Symbol("unsaved");
+    unsavedOwners.add(owner);
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      // Still required by Chrome and Safari for the prompt to appear.
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => {
+      unsavedOwners.delete(owner);
+      window.removeEventListener("beforeunload", onBeforeUnload);
+    };
+  }, [dirty]);
+}
+
+/** An editor's working copy plus the version it was opened with, so closing
+ *  can tell "nothing typed" from "typing about to be lost". Open with
+ *  `open(d)`, close with `open(null)`, edit with `setDraft`. */
+export function useDraft<D>() {
+  const [draft, setDraft] = useState<D | null>(null);
+  const [baseline, setBaseline] = useState("");
+  const open = useCallback((d: D | null) => {
+    setDraft(d);
+    setBaseline(d === null ? "" : JSON.stringify(d));
+  }, []);
+  const dirty = draft !== null && JSON.stringify(draft) !== baseline;
+  return { draft, setDraft, open, dirty };
+}
+
+/** Arabic counts one, two, three-to-ten and eleven-plus differently. */
+export function arabicCount(
+  n: number,
+  forms: { one: string; two: string; few: string; many: string }
+): string {
+  if (n === 1) return forms.one;
+  if (n === 2) return forms.two;
+  if (n >= 3 && n <= 10) return `${n} ${forms.few}`;
+  return `${n} ${forms.many}`;
+}
+
+/** "3 تعديلات لم تُحفظ بعد" — the same words on every screen. */
+export function unsavedLabel(n: number): string {
+  if (n === 1) return "تعديل واحد لم يُحفظ بعد";
+  if (n === 2) return "تعديلان لم يُحفظا بعد";
+  if (n <= 10) return `${n} تعديلات لم تُحفظ بعد`;
+  return `${n} تعديلًا لم يُحفظ بعد`;
+}
+
+/** Moves the caret to the first field marked invalid, after React has drawn it. */
+export function focusFirstError(root?: HTMLElement | null) {
+  requestAnimationFrame(() => {
+    const scope: ParentNode = root ?? document.querySelector(".adm-dialog") ?? document;
+    const el = scope.querySelector<HTMLElement>(
+      ".has-error input, .has-error textarea, .has-error select, .has-error [contenteditable='true']"
+    );
+    el?.focus();
+    el?.scrollIntoView({ block: "center", behavior: "smooth" });
+  });
+}
+
 /* ------------------------------------------------------------------ fields */
 
 export function Field({
@@ -223,20 +407,52 @@ export function Field({
   hint,
   children,
   required,
+  error,
+  as = "label",
 }: {
   label: string;
   hint?: string;
   children: ReactNode;
   required?: boolean;
+  /** Shown under the field, in place of a toast that points nowhere. */
+  error?: string;
+  /** "div" when the field holds more than one control: a <label> forwards a
+   *  click on its caption or hint to the first button inside it — for the
+   *  article body, the toolbar's «فقرة عادية». */
+  as?: "label" | "div";
 }) {
-  return (
-    <label className="adm-field">
-      <span className="adm-field-label">
-        {label}
-        {required && <i className="adm-req" aria-hidden="true"> *</i>}
-      </span>
-      {children}
+  const id = useId();
+  const caption = (
+    <span className="adm-field-label" id={`${id}-label`}>
+      {label}
+      {required && <i className="adm-req" aria-hidden="true"> *</i>}
+    </span>
+  );
+  const tail = (
+    <>
+      {error && (
+        <small className="adm-field-error" role="alert">
+          {error}
+        </small>
+      )}
       {hint && <small className="adm-field-hint">{hint}</small>}
+    </>
+  );
+  const cls = `adm-field${error ? " has-error" : ""}`;
+  if (as === "div") {
+    return (
+      <div className={cls} role="group" aria-labelledby={`${id}-label`}>
+        {caption}
+        {children}
+        {tail}
+      </div>
+    );
+  }
+  return (
+    <label className={cls}>
+      {caption}
+      {children}
+      {tail}
     </label>
   );
 }
@@ -254,6 +470,7 @@ export function BilingualField({
   placeholder,
   required,
   hint,
+  error,
 }: {
   label: string;
   valueAr: string;
@@ -265,12 +482,19 @@ export function BilingualField({
   placeholder?: string;
   required?: boolean;
   hint?: string;
+  /** Applies to the Arabic box, the one that is required. */
+  error?: string;
 }) {
   const [showEn, setShowEn] = useState(!!valueEn);
   const id = useId();
+  const a11y = {
+    "aria-required": required || undefined,
+    "aria-invalid": error ? true : undefined,
+    "aria-describedby": error ? `${id}-err` : undefined,
+  };
   return (
     <div className="adm-bilingual">
-      <label className="adm-field" htmlFor={`${id}-ar`}>
+      <label className={`adm-field${error ? " has-error" : ""}`} htmlFor={`${id}-ar`}>
         <span className="adm-field-label">
           {label}
           {required && <i className="adm-req" aria-hidden="true"> *</i>}
@@ -283,6 +507,7 @@ export function BilingualField({
             value={valueAr}
             placeholder={placeholder}
             onChange={(e) => onAr(e.target.value)}
+            {...a11y}
           />
         ) : (
           <input
@@ -291,7 +516,13 @@ export function BilingualField({
             value={valueAr}
             placeholder={placeholder}
             onChange={(e) => onAr(e.target.value)}
+            {...a11y}
           />
+        )}
+        {error && (
+          <small className="adm-field-error" id={`${id}-err`} role="alert">
+            {error}
+          </small>
         )}
         {hint && <small className="adm-field-hint">{hint}</small>}
       </label>
@@ -396,13 +627,15 @@ export function Segmented<T extends string>({
   onChange: (v: T) => void;
   ariaLabel: string;
 }) {
+  /* A group of pressed buttons, not a tablist: there is no tabpanel behind
+     these, and tab roles promise arrow-key behaviour they never had. */
   return (
-    <div className="adm-segmented" role="tablist" aria-label={ariaLabel}>
+    <div className="adm-segmented" role="group" aria-label={ariaLabel}>
       {options.map((o) => (
         <button
           key={o.value}
-          role="tab"
-          aria-selected={value === o.value}
+          type="button"
+          aria-pressed={value === o.value}
           className={value === o.value ? "active" : ""}
           onClick={() => onChange(o.value)}
         >
@@ -427,21 +660,30 @@ export function Pagination({
 }) {
   const pages = Math.max(1, Math.ceil(total / perPage));
   if (pages <= 1) return null;
+  /* In RTL «السابق» is the rightmost button, so its chevron points right —
+     outward, the way the page turns — and «التالي» points left. */
   return (
-    <div className="adm-pagination">
-      <button className="adm-icon-btn" disabled={page <= 1} onClick={() => onPage(page - 1)} aria-label="السابق">
-        <IconChevron dir="next" />
+    <div className="adm-pagination" role="navigation" aria-label="الصفحات">
+      <button
+        type="button"
+        className="adm-icon-btn"
+        disabled={page <= 1}
+        onClick={() => onPage(page - 1)}
+        aria-label="الصفحة السابقة"
+      >
+        <IconChevron dir="prev" />
       </button>
-      <span className="adm-num">
+      <span className="adm-num" aria-live="polite">
         {page} / {pages}
       </span>
       <button
+        type="button"
         className="adm-icon-btn"
         disabled={page >= pages}
         onClick={() => onPage(page + 1)}
-        aria-label="التالي"
+        aria-label="الصفحة التالية"
       >
-        <IconChevron dir="prev" />
+        <IconChevron dir="next" />
       </button>
     </div>
   );
@@ -476,6 +718,64 @@ export function Loading({ label = "جارٍ التحميل…" }: { label?: stri
     <div className="adm-loading" role="status">
       <span className="adm-spinner" aria-hidden="true" />
       {label}
+    </div>
+  );
+}
+
+/** A failed load, in the place the rows should be. Never an empty state: "you
+ *  have no services yet — add the first one" after a network blip invites her
+ *  to re-type content that already exists. */
+export function LoadError({
+  message,
+  onRetry,
+  title = "تعذّر التحميل",
+}: {
+  message: string;
+  onRetry: () => void;
+  title?: string;
+}) {
+  return (
+    <div className="adm-empty adm-load-error" role="alert">
+      <h3>{title}</h3>
+      <p>{message} ما حُفظ سابقًا لم يتأثر — أعيدي المحاولة بعد لحظة.</p>
+      <button type="button" className="btn btn-gold" onClick={onRetry}>
+        إعادة المحاولة
+      </button>
+    </div>
+  );
+}
+
+/** The one save control for long forms: stuck to the bottom of the screen, so
+ *  a field edited at the end of a long page still has its «حفظ» in view. */
+export function SaveBar({
+  count,
+  saving,
+  justSaved,
+  onSave,
+  idleLabel = "كل شيء محفوظ",
+  disabled,
+}: {
+  /** Unsaved edits; 0 disables the button. */
+  count: number;
+  saving: boolean;
+  justSaved?: boolean;
+  onSave: () => void;
+  idleLabel?: string;
+  disabled?: boolean;
+}) {
+  return (
+    <div className="adm-savebar">
+      <button
+        type="button"
+        className="btn btn-gold"
+        disabled={!count || saving || disabled}
+        onClick={onSave}
+      >
+        {saving ? "جارٍ الحفظ…" : "حفظ"}
+      </button>
+      <span className={`adm-saved ${!count && justSaved ? "on" : ""}`} aria-live="polite">
+        {count ? unsavedLabel(count) : justSaved ? "تم الحفظ ✓" : idleLabel}
+      </span>
     </div>
   );
 }
@@ -539,6 +839,7 @@ export function DragList<T extends { id: number }>({
           <div className="adm-dragrow-body">{renderItem(item, index)}</div>
           <span className="adm-drag-keys">
             <button
+              type="button"
               className="adm-icon-btn"
               aria-label="تحريك لأعلى"
               disabled={index === 0}
@@ -547,6 +848,7 @@ export function DragList<T extends { id: number }>({
               ↑
             </button>
             <button
+              type="button"
               className="adm-icon-btn"
               aria-label="تحريك لأسفل"
               disabled={index === items.length - 1}
@@ -769,12 +1071,16 @@ export function relativeTime(iso: string | null | undefined): string {
   const s = Math.floor((Date.now() - then) / 1000);
   if (s < 60) return "الآن";
   const m = Math.floor(s / 60);
-  if (m < 60) return `قبل ${m} دقيقة`;
+  if (m < 60) {
+    return `قبل ${arabicCount(m, { one: "دقيقة", two: "دقيقتين", few: "دقائق", many: "دقيقة" })}`;
+  }
   const h = Math.floor(m / 60);
-  if (h < 24) return `قبل ${h} ساعة`;
+  if (h < 24) {
+    return `قبل ${arabicCount(h, { one: "ساعة", two: "ساعتين", few: "ساعات", many: "ساعة" })}`;
+  }
   const d = Math.floor(h / 24);
   if (d === 1) return "أمس";
-  if (d < 7) return `قبل ${d} أيام`;
+  if (d < 7) return `قبل ${arabicCount(d, { one: "يوم", two: "يومين", few: "أيام", many: "يومًا" })}`;
   return new Date(iso).toISOString().slice(0, 10);
 }
 

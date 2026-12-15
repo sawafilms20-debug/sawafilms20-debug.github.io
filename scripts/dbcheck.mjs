@@ -5,9 +5,16 @@
    camelCase identifier with one wrong letter typechecks perfectly and fails at
    runtime, on the login path, in front of the person who needs it.
 
+   The second half goes further than the SQL text: it imports the real RPC
+   routers and calls their handlers against a seeded database, so a query that
+   parses but returns the wrong shape (a count as a string, a chart series with
+   a missing day) fails here instead of on her screen.
+
    Usage:  node scripts/dbcheck.mjs
    Exit code is non-zero when anything fails. */
 
+// First, so the app's extensionless and "@/" imports resolve for the routers.
+import "./ts-paths.mjs";
 import { PGlite } from "@electric-sql/pglite";
 import fs from "fs";
 import path from "path";
@@ -80,7 +87,8 @@ const EXPECTED_TABLES = [
   "admin_users", "admin_sessions", "articles", "page_content", "services",
   "testimonials", "process_steps", "faq_items", "statistics", "enquiries",
   "newsletter_subscribers", "seo_settings", "site_settings", "media_assets",
-  "media_blobs", "error_logs", "events", "linkedin_posts", "schema_migrations",
+  "media_blobs", "error_logs", "events", "linkedin_posts", "publish_runs",
+  "schema_migrations",
 ];
 
 console.log("\nschema");
@@ -112,6 +120,9 @@ for (const cols of schema.values()) for (const c of cols) allColumns.add(c);
 const ALIASES = new Set([
   "pageViews", "avgSeconds", "sessionId", "firstPath", "lastSeen", "settingKey",
   "settingValue", "settingType", "storageKey", "appliedAt", "twoFactor",
+  // analytics windows, publish state and the home's seven-day card
+  "from", "to", "prevFrom", "prevTo", "pageText", "oldestAwaitingAt", "nextScheduledAt",
+  "enqCur", "enqPrev", "prevViews", "prevVisitors", "prevSessions",
 ]);
 
 await check("no SQL references an unknown quoted identifier", () => {
@@ -1064,6 +1075,502 @@ await check("recommendations that arrived as messages before the trigger are mov
   assert(e.rows[0].n === 0, "the message was left behind");
   await fresh.close();
 });
+
+/* ------------------------------------------------------------ migration 020 */
+
+console.log("\nmigration 020 (analytics depth, publish runs)");
+
+await check("020 adds publish_runs, the indexes and the enquiry source columns, and drops self-referrals", async () => {
+  const m020 = MIGRATIONS.findIndex((m) => m.id === "020_analytics_depth_and_publish_runs");
+  assert(m020 >= 0, "migration 020_analytics_depth_and_publish_runs is missing");
+  const old = new PGlite();
+  await old.waitReady;
+  for (const m of MIGRATIONS.slice(0, m020)) await old.exec(m.sql);
+  // Rows as the old ingest wrote them: internal navigation stored as a referral.
+  await old.query(
+    `INSERT INTO events (session_id, visitor_id, type, path, referrer_host) VALUES
+       ('o1','ov','pageview','/about/','raheeqkanjo.com'),
+       ('o1','ov','pageview','/contact/','www.raheeqkanjo.com'),
+       ('o2','ow','pageview','/','www.linkedin.com')`
+  );
+  await old.exec(MIGRATIONS[m020].sql);
+  await old.exec(MIGRATIONS[m020].sql); // idempotent on its own, too
+
+  const { rows: refs } = await old.query(
+    `SELECT session_id, referrer_host FROM events ORDER BY id`
+  );
+  assert(refs[0].referrer_host === null && refs[1].referrer_host === null,
+    `self-referrals survived: ${JSON.stringify(refs)}`);
+  assert(refs[2].referrer_host === "www.linkedin.com", "a real referrer was erased");
+
+  const { rows: cols } = await old.query(
+    `SELECT table_name, column_name FROM information_schema.columns
+      WHERE (table_name = 'publish_runs')
+         OR (table_name = 'enquiries' AND column_name IN ('utmMedium','refHost'))`
+  );
+  const have = new Set(cols.map((c) => `${c.table_name}.${c.column_name}`));
+  for (const c of ["id", "createdAt", "commit", "articles", "overrides", "byUser", "auto"]) {
+    assert(have.has(`publish_runs.${c}`), `publish_runs.${c} is missing`);
+  }
+  assert(have.has("enquiries.utmMedium") && have.has("enquiries.refHost"), "enquiry source columns missing");
+
+  const { rows: idx } = await old.query(
+    `SELECT indexname FROM pg_indexes WHERE tablename = 'events'`
+  );
+  const names = new Set(idx.map((r) => r.indexname));
+  assert(names.has("idx_events_visitor_ts") && names.has("idx_events_type_ts"),
+    `events indexes: ${[...names].join(", ")}`);
+
+  const { rows: run } = await old.query(
+    `INSERT INTO publish_runs ("commit") VALUES ('abc') RETURNING articles, overrides, auto, "byUser", "createdAt"`
+  );
+  assert(run[0].articles === 0 && run[0].overrides === 0 && run[0].auto === false && run[0].byUser === null,
+    `publish_runs defaults: ${JSON.stringify(run[0])}`);
+  assert(run[0].createdAt instanceof Date, "createdAt has no default");
+  await old.close();
+});
+
+/* ---------------------------------------------------------- rpc procedures */
+
+/* The real routers, called the way app/api/rk/[...path]/route.ts calls them
+   (zod-parsed input, then the handler), against their own seeded database.
+   lib/db.ts reads its pool from a global; pointing that at PGlite runs every
+   line of the production query code. The parsers mirror node-postgres: int8
+   and numeric arrive as strings there, so a count the code forgets to convert
+   is caught here as the string it would be in production. */
+
+console.log("\nrpc procedures (real handlers, seeded data)");
+
+const rdb = new PGlite({ parsers: { 20: (x) => x, 1700: (x) => x } });
+await rdb.waitReady;
+for (const m of MIGRATIONS) await rdb.exec(m.sql);
+
+const rq = (text, params) => rdb.query(text, params ?? []);
+globalThis._rkPool = {
+  query: rq,
+  connect: async () => ({ query: rq, release() {} }),
+  on() {},
+  end: async () => {},
+};
+globalThis._rkMigrated = Promise.resolve();
+process.env.DATABASE_URL = process.env.DATABASE_URL || "postgres://pglite.invalid/dbcheck";
+
+const { ROUTERS } = await import("../lib/rpc/index.ts");
+
+const TZ = "Asia/Damascus";
+const DAY = 86_400_000;
+const isNum = (v) => typeof v === "number" && Number.isFinite(v);
+const isIso = (v) => typeof v === "string" && !Number.isNaN(Date.parse(v)) && /T.*Z$/.test(v);
+const show = (v) => JSON.stringify(v)?.slice(0, 200);
+
+function numbers(obj, keys, where) {
+  for (const k of keys) {
+    assert(isNum(obj?.[k]), `${where}.${k} should be a number, got ${typeof obj?.[k]} ${show(obj?.[k])}`);
+  }
+}
+function allNumbers(obj, where) {
+  assert(obj && typeof obj === "object", `${where} is ${show(obj)}`);
+  numbers(obj, Object.keys(obj), where);
+}
+function rows(list, keys, where) {
+  assert(Array.isArray(list), `${where} should be an array, got ${show(list)}`);
+  list.forEach((r, i) => numbers(r, keys, `${where}[${i}]`));
+}
+/** One point per bucket, oldest first, with no day skipped or repeated. */
+function gapFilled(series, stepDays, where) {
+  assert(Array.isArray(series) && series.length > 0, `${where} is empty`);
+  for (const [i, p] of series.entries()) {
+    assert(typeof p.d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(p.d), `${where}[${i}].d = ${show(p.d)}`);
+  }
+  for (let i = 1; i < series.length; i++) {
+    const gap = Date.parse(`${series[i].d}T00:00:00Z`) - Date.parse(`${series[i - 1].d}T00:00:00Z`);
+    assert(gap === stepDays * DAY, `${where}: ${series[i - 1].d} → ${series[i].d} is not ${stepDays} day(s)`);
+  }
+}
+const sum = (list, k) => list.reduce((s, r) => s + r[k], 0);
+
+const { rows: [rOwner] } = await rdb.query(
+  `INSERT INTO admin_users (email, "passwordHash", name, role)
+   VALUES ('owner@example.com', '$2a$12$abcdefghijklmnopqrstuv', 'رحيق', 'owner') RETURNING id`
+);
+const ctx = {
+  req: null,
+  ip: "127.0.0.1",
+  cookies: [],
+  admin: { id: rOwner.id, email: "owner@example.com", name: "رحيق", role: "owner", isActive: true },
+};
+
+async function call(name, input) {
+  const [router, proc] = name.split(".");
+  const p = ROUTERS[router]?.[proc];
+  if (!p) throw new Error(`${name} is not registered in lib/rpc/index.ts`);
+  const parsed = p.input ? p.input.parse(input ?? {}) : input;
+  try {
+    return await p.handler(parsed, ctx);
+  } catch (e) {
+    throw new Error(`${name}(${JSON.stringify(input ?? {})}): ${e.message}`);
+  }
+}
+
+const localDate = async (expr) =>
+  (await rdb.query(`SELECT to_char((${expr}) AT TIME ZONE '${TZ}', 'YYYY-MM-DD') AS d`)).rows[0].d;
+const today = await localDate("now()");
+const yesterday = await localDate("now() - interval '1 day 2 minutes'");
+
+/* Four visitors over five local days:
+   - vc came once, 40 days ago, from an old row that stored the country in English;
+   - va came 8 days ago from Google (the previous 7-day window), and again
+     yesterday from a tagged LinkedIn post: article, contact page, WhatsApp, a message;
+   - vb is here now, direct, no known location: home, then the article under its
+     old /index.html address, then an old href-style click. */
+await check("seed: articles, messages, a subscriber, and pageview/leave/event rows over two days and sessions", async () => {
+  await rdb.query(
+    `INSERT INTO articles (slug,"titleAr","bodyAr",status,"publishedAt","scheduledAt","authorId") VALUES
+       ('live','مقال منشور','نص','published', now() - interval '10 days', NULL, $1),
+       ('draft-a','مسودة أولى','نص','draft', NULL, NULL, $1),
+       ('sched-a','مقال مجدول','نص','draft', NULL, now() + interval '2 days', $1)`,
+    [rOwner.id]
+  );
+  await rdb.query(
+    `INSERT INTO events
+       (ts, session_id, visitor_id, type, path, referrer_host, device, browser, os, country, city,
+        event_name, utm_source, utm_medium, utm_campaign, duration, event_data)
+     VALUES
+       (now() - interval '40 days', 'sc1','vc','pageview','/about/', NULL,'desktop','Chrome','Windows','Jordan','Amman', NULL,NULL,NULL,NULL,NULL,NULL),
+
+       (now() - interval '8 days',                       'sa1','va','pageview','/', 'www.google.com','mobile','Safari','iOS','SA','Riyadh', NULL,NULL,NULL,NULL,NULL,NULL),
+       (now() - interval '8 days' + interval '5 seconds','sa1','va','leave','/',     NULL,'mobile','Safari','iOS','SA','Riyadh', NULL,NULL,NULL,NULL,5,'{"scroll":20}'),
+
+       (now() - interval '1 day 2 minutes',                        'sa2','va','pageview','/blog/live/','www.linkedin.com','mobile','Safari','iOS','SA','Riyadh', NULL,'linkedin','social','launch',NULL,NULL),
+       (now() - interval '1 day 2 minutes' + interval '95 seconds','sa2','va','leave','/blog/live/',   NULL,'mobile','Safari','iOS','SA','Riyadh', NULL,NULL,NULL,NULL,95,'{"scroll":80}'),
+       (now() - interval '1 day 2 minutes' + interval '96 seconds','sa2','va','pageview','/contact/',  NULL,'mobile','Safari','iOS','SA','Riyadh', NULL,NULL,NULL,NULL,NULL,NULL),
+       (now() - interval '1 day 2 minutes' + interval '99 seconds','sa2','va','event','/contact/',     NULL,'mobile','Safari','iOS','SA','Riyadh', 'whatsapp',NULL,NULL,NULL,NULL,NULL),
+       (now() - interval '1 day',                                  'sa2','va','event','/contact/',     NULL,'mobile','Safari','iOS','SA','Riyadh', 'enquiry_sent',NULL,NULL,NULL,NULL,'{"form":"contact"}'),
+
+       (now() - interval '120 seconds','sb1','vb','pageview','/',                     NULL,'desktop','Chrome','macOS',NULL,NULL, NULL,NULL,NULL,NULL,NULL,NULL),
+       (now() - interval '116 seconds','sb1','vb','leave','/',                        NULL,'desktop','Chrome','macOS',NULL,NULL, NULL,NULL,NULL,NULL,4,'{"scroll":30}'),
+       (now() - interval '100 seconds','sb1','vb','pageview','/blog/live/index.html', NULL,'desktop','Chrome','macOS',NULL,NULL, NULL,NULL,NULL,NULL,NULL,NULL),
+       (now() - interval '70 seconds', 'sb1','vb','leave','/blog/live/index.html',    NULL,'desktop','Chrome','macOS',NULL,NULL, NULL,NULL,NULL,NULL,30,'{"scroll":40}'),
+       (now() - interval '60 seconds', 'sb1','vb','event','/blog/live/index.html',    NULL,'desktop','Chrome','macOS',NULL,NULL, 'mailto:hello@example.com',NULL,NULL,NULL,NULL,NULL)`
+  );
+  await rdb.query(
+    `INSERT INTO enquiries (name,email,message,source,status,"utmSource","utmMedium","refHost","createdAt") VALUES
+       ('ليلى','layla@example.com','أريد استشارة مجانية','contact','new','linkedin','social','linkedin.com', now() - interval '1 day'),
+       ('Omar','omar@example.com','شكرًا','contact','replied',NULL,NULL,'', now() - interval '2 hours'),
+       ('قديم','old@example.com','رسالة قديمة','contact','read',NULL,NULL,NULL, now() - interval '20 days')`
+  );
+  await rdb.query(
+    `INSERT INTO newsletter_subscribers (email,name,source,"confirmedAt","createdAt")
+     VALUES ('reader@example.com','قارئة','blog-subscribe', now(), now() - interval '3 hours')`
+  );
+  await rdb.query(`INSERT INTO linkedin_posts ("externalId",text) VALUES ('sha:seed','منشور جديد')`);
+  await rdb.query(
+    `INSERT INTO error_logs (fingerprint, message, path) VALUES ($1,'boom','/admin')`,
+    ["e".repeat(64)]
+  );
+  await rdb.query(
+    `INSERT INTO testimonials ("quoteAr","authorName","isVisible","pendingReview","submittedAt")
+     VALUES ('توصية تنتظر المراجعة','منتظرة', FALSE, TRUE, now() - interval '1 hour')`
+  );
+  assert(today !== yesterday, "the two seeded days fell on the same local date");
+  const { rows: [c] } = await rdb.query(
+    `SELECT count(*)::int AS n, count(DISTINCT type)::int AS types, count(DISTINCT session_id)::int AS s FROM events`
+  );
+  assert(c.n === 13 && c.types === 3 && c.s === 4, show(c));
+});
+
+const ov = {};
+await check("analytics.overview over 0, 1, 7, 30 and 365 days: numbers, gap-filled series, previous period", async () => {
+  for (const days of [0, 1, 7, 30, 365]) {
+    const o = await call("analytics.overview", { days });
+    ov[days] = o;
+    const w = `overview(${days})`;
+    assert(o.range.days === days && o.range.tz === TZ, `${w}.range = ${show(o.range)}`);
+    assert(isIso(o.range.from) && isIso(o.range.to), `${w}.range dates = ${show(o.range)}`);
+    allNumbers(o.totals, `${w}.totals`);
+    for (const k of ["engagedRate", "bounceRate", "conversionRate"]) {
+      assert(o.totals[k] >= 0 && o.totals[k] <= 1, `${w}.totals.${k} = ${o.totals[k]} is not a 0..1 share`);
+    }
+    assert(o.totals.newVisitors + o.totals.returningVisitors === o.totals.visitors,
+      `${w}: new + returning ≠ visitors (${show(o.totals)})`);
+    rows(o.series, ["views", "visitors", "sessions"], `${w}.series`);
+    const week = days > 180;
+    assert(o.range.bucket === (week ? "week" : "day"), `${w}.bucket = ${o.range.bucket}`);
+    gapFilled(o.series, week ? 7 : 1, `${w}.series`);
+    assert(sum(o.series, "views") === o.totals.pageViews,
+      `${w}: series views sum ${sum(o.series, "views")} ≠ totals ${o.totals.pageViews}`);
+    if (days === 0) assert(o.previous === null, `${w}.previous should be null`);
+    else allNumbers(o.previous, `${w}.previous`);
+    if (!week) assert(o.series[o.series.length - 1].d === today, `${w} does not end today (${today})`);
+  }
+
+  // Exact figures for the seeded week.
+  const t = ov[7].totals;
+  assert(ov[7].series.length === 7, `7-day series has ${ov[7].series.length} points`);
+  assert(t.pageViews === 4 && t.visitors === 2 && t.sessions === 2, `7d totals ${show(t)}`);
+  assert(t.newVisitors === 1 && t.returningVisitors === 1, `va came back, vb is new: ${show(t)}`);
+  assert(t.engagedSessions === 2 && t.bounceRate === 0, `both visits read two pages: ${show(t)}`);
+  assert(t.avgSessionSec === 65, `avg of 95s and 34s should round to 65, got ${t.avgSessionSec}`);
+  assert(t.ctaClicks === 2, `whatsapp + the old mailto click = 2, got ${t.ctaClicks}`);
+  assert(t.enquiries === 2 && t.signups === 1, `7d conversions ${show(t)}`);
+  const byDay = Object.fromEntries(ov[7].series.map((p) => [p.d, p.views]));
+  assert(byDay[today] === 2 && byDay[yesterday] === 2, `views by day ${show(byDay)}`);
+  assert(ov[7].series.filter((p) => p.views === 0).length === 5, "the five quiet days are not zero-filled");
+  const p = ov[7].previous;
+  assert(p.pageViews === 1 && p.visitors === 1 && p.bounceRate === 1, `previous week ${show(p)}`);
+
+  const span = (await rdb.query(
+    `SELECT (date_trunc('day', now() AT TIME ZONE '${TZ}')::date
+             - date_trunc('day', min(ts) AT TIME ZONE '${TZ}')::date) + 1 AS n FROM events`
+  )).rows[0].n;
+  assert(ov[0].series.length === span, `since-the-start series has ${ov[0].series.length} points, want ${span}`);
+  assert(ov[0].totals.pageViews === 6 && ov[0].totals.visitors === 3, `all-time ${show(ov[0].totals)}`);
+  assert(ov[0].totals.returningVisitors === 1, `all-time returning = visitors with 2+ visits: ${show(ov[0].totals)}`);
+  assert(ov[1].series.length === 1 && ov[1].totals.pageViews === 2, `today ${show(ov[1])}`);
+});
+
+await check("analytics.breakdowns: normalised pages, arrivals by channel, places in Arabic, utm", async () => {
+  for (const days of [0, 7, 30]) {
+    const b = await call("analytics.breakdowns", { days });
+    const w = `breakdowns(${days})`;
+    rows(b.pages, ["views", "visitors", "avgSec"], `${w}.pages`);
+    rows(b.entryPages, ["sessions"], `${w}.entryPages`);
+    rows(b.channels, ["sessions"], `${w}.channels`);
+    rows(b.referrers, ["sessions"], `${w}.referrers`);
+    rows(b.countries, ["visitors"], `${w}.countries`);
+    rows(b.cities, ["visitors"], `${w}.cities`);
+    rows(b.devices, ["sessions"], `${w}.devices`);
+    rows(b.browsers, ["sessions"], `${w}.browsers`);
+    rows(b.os, ["sessions"], `${w}.os`);
+    rows(b.utm, ["sessions", "visitors"], `${w}.utm`);
+    numbers(b, ["unknownLocationVisitors"], w);
+    const allowed = ["direct", "search", "social", "referral", "email", "campaign"];
+    for (const c of b.channels) assert(allowed.includes(c.k) && c.label, `${w} channel ${show(c)}`);
+    assert(sum(b.channels, "sessions") === ov[days].totals.sessions,
+      `${w}: channel sessions ${sum(b.channels, "sessions")} ≠ sessions ${ov[days].totals.sessions}`);
+    assert(sum(b.entryPages, "sessions") === ov[days].totals.sessions, `${w}: entry pages do not add up to sessions`);
+    for (const pg of b.pages) {
+      assert(!/index\.html?$/.test(pg.path), `${w}: un-normalised path ${pg.path}`);
+      assert(typeof pg.label === "string" && pg.label, `${w}: page ${pg.path} has no label`);
+    }
+  }
+  const b = await call("analytics.breakdowns", { days: 7 });
+  const art = b.pages.find((p) => p.path === "/blog/live/");
+  assert(art && art.views === 2 && art.visitors === 2, `the article folds its two addresses: ${show(b.pages)}`);
+  assert(art.label === "مقال منشور", `article label = ${art.label}`);
+  assert(art.avgSec === 63, `avg of 95s and 30s should round to 63, got ${art.avgSec}`);
+  assert(b.channels.some((c) => c.k === "direct" && c.sessions === 1), `no direct arrival: ${show(b.channels)}`);
+  assert(b.referrers.length === 1 && b.referrers[0].host === "linkedin.com", `referrers ${show(b.referrers)}`);
+  assert(b.countries.length === 1 && b.countries[0].k !== "SA" && b.countries[0].visitors === 1,
+    `the SA code should become its Arabic name: ${show(b.countries)}`);
+  assert(b.unknownLocationVisitors === 1, `vb has no location: ${b.unknownLocationVisitors}`);
+  assert(b.devices.find((d) => d.k === "mobile")?.label === "جوال", `device labels ${show(b.devices)}`);
+  assert(b.utm.length === 1 && b.utm[0].source === "linkedin" && b.utm[0].medium === "social"
+    && b.utm[0].campaign === "launch" && b.utm[0].sessions === 1, `utm ${show(b.utm)}`);
+
+  const all = await call("analytics.breakdowns", { days: 0 });
+  assert(all.countries.length === 2 && !all.countries.some((c) => c.k === "Jordan"),
+    `an old English country name should merge into Arabic: ${show(all.countries)}`);
+});
+
+await check("analytics.conversions: funnel counts people, old href clicks fold into names", async () => {
+  for (const days of [0, 7]) {
+    const c = await call("analytics.conversions", { days });
+    const w = `conversions(${days})`;
+    allNumbers(c.funnel, `${w}.funnel`);
+    rows(c.events, ["n", "people"], `${w}.events`);
+    rows(c.enquiriesBySource, ["n"], `${w}.enquiriesBySource`);
+    assert(sum(c.enquiriesBySource, "n") === c.funnel.enquiries, `${w}: sources do not add up to enquiries`);
+    assert(!c.events.some((e) => /^mailto:|^tel:/.test(e.k)), `${w}: href-style names leaked ${show(c.events)}`);
+  }
+  const c = await call("analytics.conversions", { days: 7 });
+  const f = c.funnel;
+  assert(f.visitors === 2 && f.contactPageVisitors === 1 && f.ctaClicks === 2, `funnel ${show(f)}`);
+  assert(f.enquiries === 2 && f.replied === 1 && f.signups === 1, `funnel ${show(f)}`);
+  const ev = Object.fromEntries(c.events.map((e) => [e.k, e]));
+  assert(ev.email?.label === "ضغطة البريد" && ev.email.n === 1, `mailto → email: ${show(c.events)}`);
+  assert(ev.whatsapp?.label === "ضغطة واتساب" && ev.enquiry_sent?.label === "رسالة أُرسلت", show(c.events));
+});
+
+await check("analytics.live: who is here in the last five minutes, on which page", async () => {
+  const l = await call("analytics.live", {});
+  numbers(l, ["now"], "live");
+  rows(l.pages, ["visitors"], "live.pages");
+  assert(l.now === 1 && l.pages[0]?.path === "/blog/live/", `live ${show(l)}`);
+  const l2 = await call("analytics.live"); // the shell may send no body at all
+  assert(l2.now === 1, "live with no input");
+});
+
+await check("analytics.sessions: newest first, typed rows, paging", async () => {
+  for (const days of [0, 7]) {
+    const s = await call("analytics.sessions", { days });
+    numbers(s, ["total", "page", "pageSize"], `sessions(${days})`);
+    rows(s.items, ["pages", "durationSec"], `sessions(${days}).items`);
+    for (const it of s.items) {
+      assert(isIso(it.startedAt), `startedAt ${it.startedAt}`);
+      for (const k of ["sessionId", "entryPage", "entryLabel", "channel", "device", "browser", "os", "location"]) {
+        assert(typeof it[k] === "string", `sessions item.${k} = ${show(it[k])}`);
+      }
+      assert(typeof it.converted === "boolean", "converted is not a boolean");
+    }
+  }
+  const s = await call("analytics.sessions", { days: 7, page: 1 });
+  assert(s.total === 2 && s.pageSize === 20 && s.items.length === 2, `sessions ${show(s)}`);
+  assert(s.items[0].sessionId === "sb1" && s.items[0].entryPage === "/" && s.items[0].referrer === null,
+    `newest first: ${show(s.items[0])}`);
+  const a = s.items[1];
+  assert(a.sessionId === "sa2" && a.converted === true && a.referrer === "linkedin.com" && a.pages === 2,
+    `the LinkedIn visit: ${show(a)}`);
+  assert(a.durationSec >= 95, `durationSec ${a.durationSec}`);
+  const p2 = await call("analytics.sessions", { days: 7, page: 2 });
+  assert(p2.items.length === 0 && p2.total === 2 && p2.page === 2, `page 2 ${show(p2)}`);
+  const all = await call("analytics.sessions", { days: 0 });
+  assert(all.total === 4, `all-time sessions ${all.total}`);
+});
+
+await check("analytics.articlePerformance: one row per article, read-through as a 0..1 share", async () => {
+  for (const days of [0, 7]) {
+    const a = await call("analytics.articlePerformance", { days });
+    rows(a.items, ["views", "readers", "avgSeconds"], `articlePerformance(${days})`);
+    for (const it of a.items) {
+      assert(it.readThrough === null || (isNum(it.readThrough) && it.readThrough >= 0 && it.readThrough <= 1),
+        `readThrough ${show(it.readThrough)}`);
+    }
+  }
+  const { items } = await call("analytics.articlePerformance", { days: 7 });
+  assert(items.length === 1, `expected one article, got ${show(items)}`);
+  const it = items[0];
+  assert(it.slug === "live" && it.title === "مقال منشور", show(it));
+  assert(it.views === 2 && it.readers === 2 && it.avgSeconds === 63, show(it));
+  assert(it.readThrough === 0.5, `one of two reads reached 75%: ${it.readThrough}`);
+});
+
+await check("analytics.summary keeps its shape, and the inputs are validated", async () => {
+  const s = await call("analytics.summary", {});
+  allNumbers(s, "analytics.summary");
+  assert(s.views === 5 && s.visitors === 2, `last 30 days ${show(s)}`);
+  for (const bad of [{ days: -1 }, { days: 1.5 }, { days: "7" }]) {
+    let rejected = false;
+    try {
+      await call("analytics.overview", bad);
+    } catch {
+      rejected = true;
+    }
+    assert(rejected, `overview accepted ${JSON.stringify(bad)}`);
+  }
+});
+
+await check("dashboard.summary: badge counts are numbers, drafts exclude scheduled", async () => {
+  const s = await call("dashboard.summary", {});
+  numbers(s, ["views30d", "visitors30d", "published", "drafts", "scheduled", "linkedinNew",
+    "enquiriesAwaiting", "enquiriesTotal", "openErrors", "pendingRecommendations"], "dashboard.summary");
+  assert(s.published === 1 && s.drafts === 1 && s.scheduled === 1, `articles ${show(s)}`);
+  assert(s.enquiriesAwaiting === 2 && s.enquiriesTotal === 3, `enquiries ${show(s)}`);
+  assert(s.linkedinNew === 1 && s.openErrors === 1 && s.pendingRecommendations === 1, show(s));
+  assert(s.views30d === 5 && s.visitors30d === 2, `traffic ${show(s)}`);
+  assert(s.series.length === 30, `series has ${s.series.length} days`);
+  gapFilled(s.series, 1, "dashboard.summary.series");
+  assert(s.series[29].d === today, `summary series ends ${s.series[29].d}, not ${today}`);
+  assert(Array.isArray(s.recentEnquiries) && Array.isArray(s.scheduledArticles), "lists missing");
+  const { rows: [left] } = await rdb.query(`SELECT status FROM articles WHERE slug = 'sched-a'`);
+  assert(left.status === "draft", "reading the summary published a scheduled article");
+});
+
+await check("publish.status: every saved row counts until a publish is recorded", async () => {
+  const s = await call("publish.status", {});
+  assert(s.lastPublishedAt === null, `no run yet, got ${s.lastPublishedAt}`);
+  allNumbers(s.breakdown, "publish.status.breakdown");
+  numbers(s, ["pendingChanges"], "publish.status");
+  assert(s.pendingChanges === sum(Object.entries(s.breakdown).map(([, v]) => ({ v })), "v"),
+    `pendingChanges ≠ sum of breakdown ${show(s)}`);
+  assert(s.breakdown.articles === 1, `only the article the site shows counts: ${show(s.breakdown)}`);
+  assert(s.breakdown.testimonials === 0, "testimonials go live without a publish");
+});
+
+await check("publish.status after a publish: later edits count, drafts and dry runs do not", async () => {
+  await rdb.query(`SELECT pg_sleep(0.01)`);
+  const { rows: [run] } = await rdb.query(
+    `INSERT INTO publish_runs ("commit", articles, overrides, "byUser") VALUES ('abc123', 1, 2, $1)
+     RETURNING "createdAt"`,
+    [rOwner.id]
+  );
+  await rdb.query(`SELECT pg_sleep(0.01)`);
+  const clean = await call("publish.status", {});
+  assert(clean.lastPublishedAt === run.createdAt.toISOString(), `lastPublishedAt ${clean.lastPublishedAt}`);
+  assert(clean.pendingChanges === 0, `nothing changed since the publish: ${show(clean)}`);
+
+  await rdb.query(`UPDATE articles SET "excerptAr" = 'مقتطف جديد' WHERE slug = 'live'`);
+  await rdb.query(`UPDATE articles SET "excerptAr" = 'مسودة' WHERE slug = 'draft-a'`);
+  await rdb.query(`INSERT INTO publish_runs ("commit") VALUES (NULL)`); // a dry or failed run
+  const dirty = await call("publish.status", {});
+  assert(dirty.lastPublishedAt === clean.lastPublishedAt, "a run without a commit moved lastPublishedAt");
+  assert(dirty.breakdown.articles === 1 && dirty.pendingChanges === 1, `after one edit: ${show(dirty)}`);
+});
+
+await check("dashboard.home: every part loads, the week matches the analytics screen", async () => {
+  const h = await call("dashboard.home", {});
+  assert(Array.isArray(h.failed) && h.failed.length === 0, `failed parts: ${show(h.failed)}`);
+  assert(isIso(h.generatedAt), "generatedAt");
+  numbers(h.waiting, ["enquiriesAwaiting", "pendingRecommendations", "linkedinNew", "drafts", "scheduled"], "home.waiting");
+  assert(h.waiting.enquiriesAwaiting === 2 && h.waiting.drafts === 1 && h.waiting.scheduled === 1, show(h.waiting));
+  assert(h.waiting.linkedinNew === 1 && h.waiting.pendingRecommendations === 1, show(h.waiting));
+  assert(isIso(h.waiting.oldestAwaitingAt) && isIso(h.waiting.nextScheduledAt), show(h.waiting));
+  allNumbers(h.week.current, "home.week.current");
+  allNumbers(h.week.previous, "home.week.previous");
+  rows(h.week.series, ["views", "visitors", "sessions"], "home.week.series");
+  assert(h.week.series.length === 7, `week series has ${h.week.series.length} days`);
+  gapFilled(h.week.series, 1, "home.week.series");
+  assert(h.week.to === today && h.week.series[6].d === today, `week ends ${h.week.to}, not ${today}`);
+  assert(h.week.current.views === ov[7].totals.pageViews,
+    `home says ${h.week.current.views} views this week, «الزيارات» says ${ov[7].totals.pageViews}`);
+  assert(h.week.current.sessions === 2 && h.week.current.enquiries === 2, show(h.week.current));
+  assert(h.week.previous.views === 1, `previous week ${show(h.week.previous)}`);
+  assert(sum(h.week.series, "views") === h.week.current.views, "week series does not add up");
+  assert(h.topArticle?.slug === "live" && h.topArticle.title === "مقال منشور" && h.topArticle.views === 2,
+    `top article ${show(h.topArticle)}`);
+  numbers(h, ["openErrors"], "home");
+  assert(h.openErrors === 1, "openErrors");
+  assert(h.publish && isNum(h.publish.pendingChanges), `publish state ${show(h.publish)}`);
+  assert(h.recentEnquiries.length === 3 && !("email" in h.recentEnquiries[0]), "recent enquiries carry an email");
+  assert(h.recentEnquiries.every((e) => isIso(e.createdAt)), "recent enquiry dates");
+  assert(h.scheduledArticles.length === 1 && isIso(h.scheduledArticles[0].scheduledAt), show(h.scheduledArticles));
+  const kinds = new Set(h.activity.map((a) => a.kind));
+  for (const k of ["enquiry", "subscriber", "publish"]) assert(kinds.has(k), `activity has no ${k}: ${show(h.activity)}`);
+  const pub = h.activity.find((a) => a.kind === "publish");
+  allNumbers({ articles: pub.meta.articles, overrides: pub.meta.overrides }, "home.activity.publish.meta");
+  assert(h.activity.every((a) => isIso(a.at)), "activity dates");
+  for (let i = 1; i < h.activity.length; i++) {
+    assert(h.activity[i - 1].at >= h.activity[i].at, "activity is not newest first");
+  }
+
+  const lean = await call("dashboard.home", { withPublish: false });
+  assert(lean.publish === null && lean.failed.length === 0, "withPublish:false");
+});
+
+await check("search.query: finds each kind, ignores one letter, escapes LIKE wildcards", async () => {
+  const sections = new Set(["articles", "enquiries", "newsletter", "services", "testimonials", "pageText"]);
+  const expect = async (q, kind) => {
+    const { items } = await call("search.query", { q });
+    assert(Array.isArray(items), `search(${q}) items`);
+    for (const it of items) {
+      assert(sections.has(it.section), `search(${q}) section ${it.section}`);
+      assert(typeof it.title === "string" && typeof it.sub === "string", `search(${q}) ${show(it)}`);
+      assert(typeof it.id === "number" || typeof it.id === "string", `search(${q}) id ${show(it.id)}`);
+    }
+    if (kind) assert(items.some((i) => i.kind === kind), `search(${q}) found no ${kind}: ${show(items)}`);
+    return items;
+  };
+  await expect("مقال منشور", "article");
+  await expect("ليلى", "enquiry");
+  await expect("قارئة", "subscriber");
+  await expect("رحيق", "page");
+  const one = await expect("م");
+  assert(one.length === 0, "a one-letter query should return nothing");
+  const wild = await expect("%_%");
+  assert(!wild.some((i) => i.kind === "article"), `"%_%" matched every article: ${show(wild)}`);
+});
+
+await rdb.close();
 
 /* ----------------------------------------------------------------- report */
 

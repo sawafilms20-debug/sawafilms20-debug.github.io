@@ -236,6 +236,8 @@ export function ArticleEditor({
                 e.preventDefault();
                 applyLink();
               } else if (e.key === "Escape") {
+                // Closes the link box only, not the article dialog around it.
+                e.stopPropagation();
                 setLinkOpen(false);
               }
             }}

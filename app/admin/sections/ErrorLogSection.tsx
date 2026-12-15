@@ -5,6 +5,7 @@ import { rpc, RpcError } from "../rpc";
 import type { SectionProps } from "../types";
 import {
   EmptyState,
+  LoadError,
   Loading,
   Pagination,
   Segmented,
@@ -75,9 +76,7 @@ export default function ErrorLogSection({ toast, confirm, onCountsChanged }: Sec
         setErr("");
       } catch (e) {
         if (cancelled) return;
-        const msg = e instanceof RpcError ? e.message : "تعذّر تحميل سجل الأخطاء.";
-        setErr(msg);
-        toast(msg, "bad");
+        setErr(e instanceof RpcError ? e.message : "تعذّر تحميل سجل الأخطاء.");
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -85,7 +84,7 @@ export default function ErrorLogSection({ toast, confirm, onCountsChanged }: Sec
     return () => {
       cancelled = true;
     };
-  }, [filter, page, nonce, toast]);
+  }, [filter, page, nonce]);
 
   const changeFilter = (f: Filter) => {
     setFilter(f);
@@ -210,14 +209,10 @@ export default function ErrorLogSection({ toast, confirm, onCountsChanged }: Sec
           </button>
         </Toolbar>
 
-        {err && (
-          <p className="adm-err" role="alert">
-            {err}
-          </p>
-        )}
-
         {loading ? (
           <Loading label="جارٍ تحميل السجل…" />
+        ) : err ? (
+          <LoadError message={err} onRetry={reload} />
         ) : items.length === 0 ? (
           <EmptyState
             title={empty.title}

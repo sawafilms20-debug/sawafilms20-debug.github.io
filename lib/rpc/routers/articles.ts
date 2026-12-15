@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { adminProcedure, errors, pageSlice, type Router } from "../core";
-import { dbq, one } from "@/lib/db";
+import { dbq, one, tx } from "@/lib/db";
 
 /* The blog.
 
@@ -30,7 +30,11 @@ const articleInput = {
 
 const COLS = `id, slug, "titleAr", "titleEn", "excerptAr", "excerptEn", "bodyAr", "bodyEn",
   "coverImage", category, tags, "readingMinutes", status, "publishedAt", "scheduledAt",
-  "authorId", "createdAt", "updatedAt"`;
+  "authorId", "createdAt", "updatedAt",
+  /* Whether the public site serves a page at this slug right now. Neither the
+     status nor the dates can say it: an article taken down and switched back
+     to «منشور» keeps its old publishedAt but has no page until a publish. */
+  EXISTS (SELECT 1 FROM site_articles s WHERE s.slug = articles.slug) AS "onSite"`;
 
 const LIST_COLS = `a.id, a.slug, a."titleAr", a."titleEn", a."excerptAr", a."coverImage",
   a.category, a.tags, a."readingMinutes", a.status, a."publishedAt", a."scheduledAt",
@@ -38,27 +42,57 @@ const LIST_COLS = `a.id, a.slug, a."titleAr", a."titleEn", a."excerptAr", a."cov
   /* Where the words came from. A post imported from LinkedIn is her social
      writing, not an article yet — the list uses this to refuse to publish one
      that has never been opened. */
-  EXISTS (SELECT 1 FROM linkedin_posts lp WHERE lp."articleId" = a.id) AS "fromLinkedIn"`;
+  EXISTS (SELECT 1 FROM linkedin_posts lp WHERE lp."articleId" = a.id) AS "fromLinkedIn",
+  EXISTS (SELECT 1 FROM site_articles s WHERE s.slug = a.slug) AS "onSite"`;
 
 export function readingMinutes(text: string): number {
   const words = (text || "").trim().match(/[\p{L}\p{N}]+/gu)?.length || 0;
   return Math.max(1, Math.round(words / 180));
 }
 
-/** Promotes anything whose scheduled time has arrived. Called before every
- *  read so a scheduled post goes live without a cron running. */
+/** Promotes anything whose scheduled time has arrived, and queues it for the
+ *  scheduler. This only flips the row: the site itself changes when a publish
+ *  commits it, which the scheduler in instrumentation.ts does for the queued
+ *  articles alone (autoPublishDue in lib/publish.ts). Also called before
+ *  dashboard reads, so the lists are right even between ticks.
+ *
+ *  The queue is what tells "her schedule said so" apart from "she switched it
+ *  to «منشور» herself" once both rows look the same; only the first is put on
+ *  the site without her. publishedAt keeps an earlier date on purpose (see
+ *  update), so it cannot be what the scheduler goes by. */
 export async function promoteScheduled(): Promise<number> {
   const rows = await dbq<{ id: number }>(
-    `UPDATE articles
-        SET status = 'published',
-            "publishedAt" = COALESCE("publishedAt", "scheduledAt"),
-            "scheduledAt" = NULL
-      WHERE "scheduledAt" IS NOT NULL
-        AND "scheduledAt" <= now()
-        AND status <> 'published'
-      RETURNING id`
+    `WITH promoted AS (
+       UPDATE articles
+          SET status = 'published',
+              "publishedAt" = COALESCE("publishedAt", "scheduledAt"),
+              "scheduledAt" = NULL
+        WHERE "scheduledAt" IS NOT NULL
+          AND "scheduledAt" <= now()
+          AND status <> 'published'
+        RETURNING id
+     )
+     INSERT INTO autopublish_queue ("articleId")
+     SELECT id FROM promoted
+     ON CONFLICT ("articleId") DO UPDATE SET "queuedAt" = EXCLUDED."queuedAt"
+     RETURNING "articleId" AS id`
   );
   return rows.length;
+}
+
+/* Deleting an article made from a LinkedIn post hands the post back to the
+   queue. The foreign key only nulls articleId; left at 'converted', the post
+   would sit under «تحوّلت إلى مقالات» with nothing to open and convert()
+   refusing it, so she could never make it into an article again. */
+async function deleteArticles(ids: number[]): Promise<number> {
+  return tx(async (c) => {
+    await c.query(
+      `UPDATE linkedin_posts SET status = 'new' WHERE "articleId" = ANY($1::int[])`,
+      [ids]
+    );
+    const { rowCount } = await c.query(`DELETE FROM articles WHERE id = ANY($1::int[])`, [ids]);
+    return rowCount ?? 0;
+  });
 }
 
 export const articlesRouter: Router = {
@@ -200,8 +234,8 @@ export const articlesRouter: Router = {
   delete: adminProcedure({
     input: z.object({ id: z.number().int().positive() }),
     handler: async ({ id }) => {
-      const rows = await dbq(`DELETE FROM articles WHERE id = $1 RETURNING id`, [id]);
-      if (!rows.length) throw errors.notFound("المقال غير موجود.");
+      const deleted = await deleteArticles([id]);
+      if (!deleted) throw errors.notFound("المقال غير موجود.");
       return { ok: true };
     },
   }),
@@ -231,13 +265,7 @@ export const articlesRouter: Router = {
 
   bulkDelete: adminProcedure({
     input: z.object({ ids: z.array(z.number().int().positive()).min(1).max(200) }),
-    handler: async ({ ids }) => {
-      const rows = await dbq<{ id: number }>(
-        `DELETE FROM articles WHERE id = ANY($1::int[]) RETURNING id`,
-        [ids]
-      );
-      return { deleted: rows.length };
-    },
+    handler: async ({ ids }) => ({ deleted: await deleteArticles(ids) }),
   }),
 
   duplicate: adminProcedure({

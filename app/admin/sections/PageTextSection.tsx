@@ -2,7 +2,15 @@
 
 import { useEffect, useId, useMemo, useState } from "react";
 import { rpc, RpcError } from "../rpc";
-import { EmptyState, Loading, relativeTime } from "../ui";
+import {
+  EmptyState,
+  LoadError,
+  Loading,
+  SaveBar,
+  confirmDiscard,
+  relativeTime,
+  useUnsavedChanges,
+} from "../ui";
 import { ImageField } from "../MediaPicker";
 import { RichText, emphasisOf } from "../RichText";
 import type { SectionProps } from "../types";
@@ -51,13 +59,18 @@ type Draft = { ar: string; en: string };
 
 const keyOf = (sectionKey: string, contentKey: string) => `${sectionKey}.${contentKey}`;
 
-export default function PageTextSection({ toast, confirm }: SectionProps) {
+export default function PageTextSection({ toast, confirm, intent }: SectionProps) {
   const [pages, setPages] = useState<PageRow[]>([]);
   const [pagesLoading, setPagesLoading] = useState(true);
   const [pagesError, setPagesError] = useState("");
   const [pagesNonce, setPagesNonce] = useState(0);
 
-  const [selected, setSelected] = useState("");
+  // "page:<pageKey>.<section>.<field>" from the quick search (or the older
+  // "open:" form) lands on that page.
+  const [selected, setSelected] = useState(() => {
+    const m = /^(?:page|open):([^.]+)/.exec(intent ?? "");
+    return m ? m[1] : "";
+  });
   const [detail, setDetail] = useState<PageDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState("");
@@ -65,6 +78,7 @@ export default function PageTextSection({ toast, confirm }: SectionProps) {
 
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [saving, setSaving] = useState(false);
+  const [justSaved, setJustSaved] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -172,16 +186,39 @@ export default function PageTextSection({ toast, confirm }: SectionProps) {
     return out;
   }, [detail, drafts]);
 
+  useUnsavedChanges(changed.length > 0);
+
+  /* Switching page reloads the drafts from the server, so unsaved edits on the
+     page being left would vanish without a word. */
+  const pickPage = async (key: string) => {
+    if (key === selected) return;
+    if (
+      changed.length &&
+      !(await confirmDiscard(
+        confirm,
+        `على صفحة «${detail?.page.label ?? ""}» تعديلات لم تُحفظ بعد. هل تنتقلين وتتركينها؟`
+      ))
+    ) {
+      return;
+    }
+    setJustSaved(false);
+    setSelected(key);
+  };
+
   /* English rides along untouched while there is Arabic to save. Emptying the
      box by hand has to drop it too, exactly as «إرجاع الأصل» does: the server
      only deletes the override when both columns are blank, so keeping the
      English would leave the row — and the «محرّر» chip — behind on a field the
      operator just emptied to get the built-in wording back. */
-  const setDraft = (k: string, ar: string) =>
+  const setDraft = (k: string, ar: string) => {
+    setJustSaved(false);
     setDrafts((d) => ({ ...d, [k]: { ar, en: ar.trim() ? d[k]?.en ?? "" : "" } }));
+  };
 
-  const clearDraft = (k: string, defaultText: string) =>
+  const clearDraft = (k: string, defaultText: string) => {
+    setJustSaved(false);
     setDrafts((d) => ({ ...d, [k]: { ar: defaultText, en: "" } }));
+  };
 
   const save = async () => {
     if (!detail || !changed.length) return;
@@ -206,6 +243,7 @@ export default function PageTextSection({ toast, confirm }: SectionProps) {
           ? `حُفظ ${r.saved} حقلًا، وأُرجع ${r.cleared} إلى النص الأصلي ✓`
           : `حُفظ ${r.saved} حقلًا ✓`
       );
+      setJustSaved(true);
       setDetailNonce((n) => n + 1);
       setPagesNonce((n) => n + 1);
     } catch (e) {
@@ -249,10 +287,16 @@ export default function PageTextSection({ toast, confirm }: SectionProps) {
             <h2 className="adm-panel-title">صفحات الموقع</h2>
           </div>
 
-          {pagesError && <p className="adm-err">{pagesError}</p>}
+          {pagesError && pages.length > 0 && (
+            <p className="adm-err" role="alert">
+              {pagesError}
+            </p>
+          )}
 
           {pagesLoading && !pages.length ? (
             <Loading label="جارٍ تحميل الصفحات…" />
+          ) : pagesError && !pages.length ? (
+            <LoadError message={pagesError} onRetry={() => setPagesNonce((n) => n + 1)} />
           ) : pages.length ? (
             <div className="adm-list">
               {pages.map((p) => (
@@ -262,7 +306,7 @@ export default function PageTextSection({ toast, confirm }: SectionProps) {
                   className={`adm-item ${selected === p.key ? "selected" : ""}`}
                   style={{ font: "inherit", cursor: "pointer", textAlign: "start" }}
                   aria-current={selected === p.key ? "true" : undefined}
-                  onClick={() => setSelected(p.key)}
+                  onClick={() => void pickPage(p.key)}
                 >
                   <span className="adm-item-main">
                     <span className="adm-item-title">{p.label}</span>
@@ -277,22 +321,26 @@ export default function PageTextSection({ toast, confirm }: SectionProps) {
               ))}
             </div>
           ) : (
-            !pagesError && (
-              <EmptyState
-                title="لا صفحات قابلة للتعديل"
-                body="لم يعثر النظام على أي صفحة مسجّلة في فهرس الموقع. حدّثي القائمة، وإن استمرت فارغة فالمشكلة في إعداد الموقع لا في اللوحة."
-                actionLabel="تحديث القائمة"
-                onAction={() => setPagesNonce((n) => n + 1)}
-              />
-            )
+            <EmptyState
+              title="لا صفحات قابلة للتعديل"
+              body="لم يعثر النظام على أي صفحة مسجّلة في فهرس الموقع. حدّثي القائمة، وإن استمرت فارغة فالمشكلة في إعداد الموقع لا في اللوحة."
+              actionLabel="تحديث القائمة"
+              onAction={() => setPagesNonce((n) => n + 1)}
+            />
           )}
         </aside>
 
         <div>
-          {detailError && <p className="adm-err">{detailError}</p>}
+          {detailError && detail && (
+            <p className="adm-err" role="alert">
+              {detailError}
+            </p>
+          )}
 
           {detailLoading && !detail ? (
             <Loading label="جارٍ تحميل نصوص الصفحة…" />
+          ) : detailError && !detail ? (
+            <LoadError message={detailError} onRetry={() => setDetailNonce((n) => n + 1)} />
           ) : detail ? (
             <>
               <div className="adm-panel">
@@ -304,23 +352,11 @@ export default function PageTextSection({ toast, confirm }: SectionProps) {
                     </p>
                   </div>
                   <div className="adm-item-actions">
-                    <button
-                      className="btn btn-gold"
-                      disabled={!changed.length || saving}
-                      onClick={save}
-                    >
-                      {saving ? "جارٍ الحفظ…" : "حفظ التعديلات"}
-                    </button>
-                    <button className="adm-link adm-danger" onClick={resetPage}>
+                    <button type="button" className="adm-link adm-danger" onClick={resetPage}>
                       إرجاع الصفحة بالكامل
                     </button>
                   </div>
                 </div>
-                <span className="adm-saved">
-                  {changed.length
-                    ? `${changed.length} تعديل غير محفوظ`
-                    : "كل شيء محفوظ على هذه الصفحة"}
-                </span>
               </div>
 
               {detail.sections.length ? (
@@ -350,14 +386,20 @@ export default function PageTextSection({ toast, confirm }: SectionProps) {
                   body="هذه الصفحة لا تحتوي على أي نص مسجّل في فهرس الموقع بعد. اختاري صفحة أخرى من القائمة."
                 />
               )}
+
+              <SaveBar
+                count={changed.length}
+                saving={saving}
+                justSaved={justSaved}
+                onSave={save}
+                idleLabel="كل شيء محفوظ على هذه الصفحة"
+              />
             </>
           ) : (
-            !detailError && (
-              <EmptyState
-                title="اختاري صفحة"
-                body="كل نص مكتوب على الموقع موجود هنا مرتّبًا حسب الصفحة والقسم. اختاري صفحة من القائمة لتظهر نصوصها."
-              />
-            )
+            <EmptyState
+              title="اختاري صفحة"
+              body="كل نص مكتوب على الموقع موجود هنا مرتّبًا حسب الصفحة والقسم. اختاري صفحة من القائمة لتظهر نصوصها."
+            />
           )}
         </div>
       </div>

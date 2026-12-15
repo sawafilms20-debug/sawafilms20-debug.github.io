@@ -4,7 +4,15 @@ import { useEffect, useState } from "react";
 import { ImageField } from "../MediaPicker";
 import { rpc, RpcError } from "../rpc";
 import type { SectionProps } from "../types";
-import { EmptyState, Field, Loading } from "../ui";
+import {
+  EmptyState,
+  Field,
+  LoadError,
+  Loading,
+  SaveBar,
+  focusFirstError,
+  useUnsavedChanges,
+} from "../ui";
 
 type SettingType = "text" | "image" | "url" | "color" | "json";
 
@@ -33,6 +41,7 @@ export default function SiteSettingsSection({ toast }: SectionProps) {
   const [reloadKey, setReloadKey] = useState(0);
   const [saving, setSaving] = useState(false);
   const [justSaved, setJustSaved] = useState(false);
+  const [errors, setErrors] = useState<Record<string, string>>({});
 
   useEffect(() => {
     let cancelled = false;
@@ -47,9 +56,7 @@ export default function SiteSettingsSection({ toast }: SectionProps) {
         setDraft(valuesOf(r.items));
       } catch (e) {
         if (cancelled) return;
-        const message = e instanceof RpcError ? e.message : "تعذّر تحميل إعدادات الموقع.";
-        setError(message);
-        toast(message, "bad");
+        setError(e instanceof RpcError ? e.message : "تعذّر تحميل إعدادات الموقع.");
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -57,27 +64,40 @@ export default function SiteSettingsSection({ toast }: SectionProps) {
     return () => {
       cancelled = true;
     };
-  }, [toast, reloadKey]);
+  }, [reloadKey]);
 
   const changed = items.filter((s) => orNull(draft[s.key] ?? null) !== orNull(saved[s.key] ?? null));
+
+  useUnsavedChanges(changed.length > 0);
 
   const set = (key: string, value: string | null) => {
     setDraft((d) => ({ ...d, [key]: value }));
     setJustSaved(false);
+    setErrors((e) => {
+      if (!e[key]) return e;
+      const next = { ...e };
+      delete next[key];
+      return next;
+    });
   };
 
   const save = async () => {
     // A link saved without its scheme resolves relative to whatever page it
     // lands on, so the footer ends up pointing at raheeqkanjo.com/linkedin.com/…
     // The server stores any string it is given, so the check has to be here.
-    const badUrl = changed.find(
+    const badUrls = changed.filter(
       (s) =>
         s.type === "url" &&
         !!orNull(draft[s.key] ?? null) &&
         !/^https?:\/\//i.test(String(orNull(draft[s.key] ?? null)))
     );
-    if (badUrl) {
-      toast(`«${badUrl.label}» يبدأ بـ https:// — انسخي الرابط كاملًا من شريط المتصفح.`, "bad");
+    if (badUrls.length) {
+      setErrors(
+        Object.fromEntries(
+          badUrls.map((s) => [s.key, "الرابط يبدأ بـ https:// — انسخيه كاملًا من شريط المتصفح."])
+        )
+      );
+      focusFirstError(document.querySelector<HTMLElement>(".adm-section"));
       return;
     }
 
@@ -96,7 +116,7 @@ export default function SiteSettingsSection({ toast }: SectionProps) {
         landed[s.key] = value;
       }
       setJustSaved(true);
-      toast(`تم حفظ ${changed.length} إعداد ✓`);
+      toast("حُفظت الإعدادات ✓");
     } catch (e) {
       toast(e instanceof RpcError ? e.message : "تعذّر حفظ الإعدادات.", "bad");
     } finally {
@@ -108,10 +128,13 @@ export default function SiteSettingsSection({ toast }: SectionProps) {
 
   if (loading) return <Loading label="جارٍ تحميل إعدادات الموقع…" />;
 
+  if (error && !items.length) {
+    return <LoadError message={error} onRetry={() => setReloadKey((k) => k + 1)} />;
+  }
+
   if (!items.length) {
     return (
       <>
-        {error && <p className="adm-err" role="alert">{error}</p>}
         <EmptyState
           title="لا توجد إعدادات لعرضها"
           body="هنا يُضبط الشعار وبيانات التواصل وسطور التذييل التي تظهر على كل صفحة. لم تصل القائمة من الخادم — أعيدي المحاولة."
@@ -147,8 +170,14 @@ export default function SiteSettingsSection({ toast }: SectionProps) {
             }
             if (s.type === "url") {
               return (
-                <Field key={s.key} label={s.label} hint="الرابط كاملًا، يبدأ بـ https://">
+                <Field
+                  key={s.key}
+                  label={s.label}
+                  hint="الرابط كاملًا، يبدأ بـ https://"
+                  error={errors[s.key]}
+                >
                   <input
+                    aria-invalid={errors[s.key] ? true : undefined}
                     dir="ltr"
                     type="url"
                     inputMode="url"
@@ -171,19 +200,9 @@ export default function SiteSettingsSection({ toast }: SectionProps) {
           })}
         </div>
 
-        <div className="adm-toolbar2" style={{ marginBottom: 0 }}>
-          <button className="btn btn-gold" onClick={save} disabled={!changed.length || saving}>
-            {saving ? "جارٍ الحفظ…" : "حفظ"}
-          </button>
-          <span className={`adm-saved ${justSaved && !changed.length ? "on" : ""}`}>
-            {changed.length
-              ? `${changed.length} إعداد لم يُحفَظ`
-              : justSaved
-                ? "تم الحفظ ✓"
-                : "لا تغييرات غير محفوظة"}
-          </span>
-        </div>
       </div>
+
+      <SaveBar count={changed.length} saving={saving} justSaved={justSaved} onSave={save} />
     </>
   );
 }

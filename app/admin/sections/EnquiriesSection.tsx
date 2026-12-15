@@ -7,21 +7,28 @@ import {
   Dialog,
   EmptyState,
   Field,
+  LoadError,
   Loading,
   Pagination,
   Segmented,
   Toolbar,
+  confirmDiscard,
   formatDate,
   relativeTime,
+  useUnsavedChanges,
 } from "../ui";
 import { IconExport } from "../icons";
 
 /* The inbox, read as a pipeline: جديدة → مقروءة → تم الرد → مؤرشفة.
    Every row belongs to exactly one of those, so the tabs are the whole story
-   and nothing waits for an answer without being counted somewhere. */
+   and nothing waits for an answer without being counted somewhere.
+
+   It opens on «تنتظر الرد» — new and read together — because that is what the
+   sidebar badge and the dashboard count. Opening a message marks it read, so a
+   «جديدة»-only first tab hid every message she had opened but not answered. */
 
 type EnquiryStatus = "new" | "read" | "replied" | "archived";
-type Filter = EnquiryStatus | "all";
+type Filter = EnquiryStatus | "all" | "awaiting";
 
 type Enquiry = {
   id: number;
@@ -98,8 +105,41 @@ function downloadCsv(csv: string, fileName: string) {
 
 const today = () => new Date().toISOString().slice(0, 10);
 
-export default function EnquiriesSection({ toast, confirm, onCountsChanged }: SectionProps) {
-  const [filter, setFilter] = useState<Filter>("new");
+/* enquiries.list filters on one exact status, so «تنتظر الرد» is read as the
+   two lists it is made of and merged here. The set is small by nature — it is
+   the messages still waiting for her — and the loop stops at 1,000 per status. */
+async function fetchAwaiting(search: string) {
+  const all: Enquiry[] = [];
+  let counts: Record<string, number> = {};
+  for (const status of ["new", "read"] as const) {
+    for (let p = 1; p <= 10; p++) {
+      const r = await rpc.enquiries.list<ListResult>({
+        status,
+        page: p,
+        perPage: 100,
+        ...(search ? { search } : {}),
+      });
+      all.push(...r.items);
+      counts = r.counts;
+      if (p * 100 >= r.total) break;
+    }
+  }
+  all.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  return { all, counts };
+}
+
+const FILTERS: Filter[] = ["awaiting", "new", "read", "replied", "archived", "all"];
+
+export default function EnquiriesSection({
+  toast,
+  confirm,
+  onCountsChanged,
+  intent,
+}: SectionProps) {
+  const [filter, setFilter] = useState<Filter>(() => {
+    const f = intent?.startsWith("filter:") ? (intent.slice(7) as Filter) : null;
+    return f && FILTERS.includes(f) ? f : "awaiting";
+  });
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(1);
@@ -119,6 +159,7 @@ export default function EnquiriesSection({ toast, confirm, onCountsChanged }: Se
   const [notes, setNotes] = useState("");
   const [notesSaved, setNotesSaved] = useState(false);
   const [savingNotes, setSavingNotes] = useState(false);
+  const [notesError, setNotesError] = useState("");
 
   /* Status edits inside the dialog are patched into the open row instead of
      reloading, so a row does not vanish under the reader when it stops
@@ -137,13 +178,20 @@ export default function EnquiriesSection({ toast, confirm, onCountsChanged }: Se
     let cancelled = false;
     setLoading(true);
     setError("");
-    rpc.enquiries
-      .list<ListResult>({
-        status: filter,
-        page,
-        perPage: PER_PAGE,
-        ...(query ? { search: query } : {}),
-      })
+    const load: Promise<{ items: Enquiry[]; total: number; counts: Record<string, number> }> =
+      filter === "awaiting"
+        ? fetchAwaiting(query).then(({ all, counts }) => ({
+            items: all.slice((page - 1) * PER_PAGE, page * PER_PAGE),
+            total: all.length,
+            counts,
+          }))
+        : rpc.enquiries.list<ListResult>({
+            status: filter,
+            page,
+            perPage: PER_PAGE,
+            ...(query ? { search: query } : {}),
+          });
+    load
       .then((r) => {
         if (cancelled) return;
         setItems(r.items);
@@ -177,6 +225,11 @@ export default function EnquiriesSection({ toast, confirm, onCountsChanged }: Se
 
   const tabs = useMemo(
     () => [
+      {
+        value: "awaiting" as Filter,
+        label: "تنتظر الرد",
+        count: (counts.new ?? 0) + (counts.read ?? 0),
+      },
       { value: "new" as Filter, label: STATUS_LABEL.new, count: counts.new ?? 0 },
       { value: "read" as Filter, label: STATUS_LABEL.read, count: counts.read ?? 0 },
       { value: "replied" as Filter, label: STATUS_LABEL.replied, count: counts.replied ?? 0 },
@@ -211,31 +264,82 @@ export default function EnquiriesSection({ toast, confirm, onCountsChanged }: Se
     setDetail(row);
     setNotes(row.notes ?? "");
     setNotesSaved(false);
+    setNotesError("");
     // Reading a message is what marks it read; nobody should have to remember to.
     if (row.status === "new") applyStatus(row, "read", true);
   };
 
-  const closeDetail = () => {
+  // "open:<id>": the message tapped on the dashboard or found by the search.
+  useEffect(() => {
+    if (!intent?.startsWith("open:")) return;
+    const id = Number(intent.slice(5));
+    if (!Number.isInteger(id) || id <= 0) return;
+    let cancelled = false;
+    rpc.enquiries
+      .get<Enquiry>({ id })
+      .then((row) => {
+        if (!cancelled) openRow(row);
+      })
+      .catch((e: unknown) => {
+        if (!cancelled) toast(e instanceof RpcError ? e.message : "تعذّر فتح الرسالة.", "bad");
+      });
+    return () => {
+      cancelled = true;
+    };
+    // Read once, on arrival: the intent is a one-shot hint.
+  }, []);
+
+  const notesDirty = !!detail && notes !== (detail.notes ?? "");
+  useUnsavedChanges(notesDirty);
+
+  /* Notes save themselves: a pause in typing, and closing the message, both
+     write them. A private note typed and then lost to a click on the dark
+     backdrop is exactly the kind of loss she would never notice in time. */
+  const saveNotes = async (): Promise<boolean> => {
+    if (!detail) return true;
+    const id = detail.id;
+    const text = notes;
+    setSavingNotes(true);
+    setNotesError("");
+    try {
+      const updated = await rpc.enquiries.setNotes<Enquiry>({ id, notes: text });
+      setDetail((d) => (d && d.id === updated.id ? updated : d));
+      setItems((list) => list.map((i) => (i.id === updated.id ? updated : i)));
+      setNotesSaved(true);
+      return true;
+    } catch (e) {
+      setNotesError(e instanceof RpcError ? e.message : "تعذّر حفظ الملاحظات.");
+      return false;
+    } finally {
+      setSavingNotes(false);
+    }
+  };
+
+  const saveNotesRef = useRef(saveNotes);
+  saveNotesRef.current = saveNotes;
+  useEffect(() => {
+    if (!notesDirty) return;
+    const t = setTimeout(() => void saveNotesRef.current(), 1200);
+    return () => clearTimeout(t);
+  }, [notes, notesDirty]);
+
+  const closeDetail = async () => {
+    if (notesDirty) {
+      const ok = await saveNotes();
+      if (
+        !ok &&
+        !(await confirmDiscard(
+          confirm,
+          "تعذّر حفظ الملاحظات الآن. هل تغلقين الرسالة وتتركين ما كتبتِه؟"
+        ))
+      ) {
+        return;
+      }
+    }
     setDetail(null);
     if (staleAfterDialog.current) {
       staleAfterDialog.current = false;
       reload();
-    }
-  };
-
-  const saveNotes = async () => {
-    if (!detail) return;
-    setSavingNotes(true);
-    try {
-      const updated = await rpc.enquiries.setNotes<Enquiry>({ id: detail.id, notes });
-      setDetail(updated);
-      setItems((list) => list.map((i) => (i.id === updated.id ? updated : i)));
-      setNotesSaved(true);
-      toast("حُفظت الملاحظات ✓");
-    } catch (e) {
-      toast(e instanceof RpcError ? e.message : "تعذّر حفظ الملاحظات.", "bad");
-    } finally {
-      setSavingNotes(false);
     }
   };
 
@@ -312,7 +416,7 @@ export default function EnquiriesSection({ toast, confirm, onCountsChanged }: Se
   const toggleOne = (id: number) =>
     setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
 
-  const filtering = filter !== "new" || !!query;
+  const filtering = filter !== "awaiting" || !!query;
 
   return (
     <div className="adm-panel">
@@ -381,17 +485,10 @@ export default function EnquiriesSection({ toast, confirm, onCountsChanged }: Se
         </div>
       )}
 
-      {error && (
-        <p className="adm-err" role="alert">
-          {error}{" "}
-          <button type="button" className="adm-link" onClick={reload}>
-            إعادة المحاولة
-          </button>
-        </p>
-      )}
-
       {loading ? (
         <Loading label="جارٍ تحميل الرسائل…" />
+      ) : error ? (
+        <LoadError message={error} onRetry={reload} />
       ) : items.length === 0 ? (
         filtering ? (
           <EmptyState
@@ -407,8 +504,8 @@ export default function EnquiriesSection({ toast, confirm, onCountsChanged }: Se
           />
         ) : (
           <EmptyState
-            title="لا رسائل جديدة"
-            body="رسائل نموذج التواصل على الموقع تصل إلى هنا: الاسم والبريد ونص الرسالة، مع الصفحة التي أُرسلت منها. ستجدين كل رسالة وصلت سابقًا في تبويب «الكل»."
+            title="لا رسائل تنتظر ردّك"
+            body="رسائل نموذج التواصل على الموقع تصل إلى هنا: الاسم والبريد ونص الرسالة، مع الصفحة التي أُرسلت منها. ما رددتِ عليه تجدينه في «تم الرد»، وكل ما وصل سابقًا في «الكل»."
             actionLabel="تحديث القائمة"
             onAction={reload}
           />
@@ -429,15 +526,7 @@ export default function EnquiriesSection({ toast, confirm, onCountsChanged }: Se
                   />
                   <button
                     type="button"
-                    className="adm-item-main"
-                    style={{
-                      background: "none",
-                      border: 0,
-                      padding: 0,
-                      font: "inherit",
-                      textAlign: "start",
-                      cursor: "pointer",
-                    }}
+                    className="adm-item-main adm-item-open"
                     onClick={() => openRow(row)}
                   >
                     <span className="adm-item-title">{row.name}</span>
@@ -466,7 +555,7 @@ export default function EnquiriesSection({ toast, confirm, onCountsChanged }: Se
         <Dialog
           open
           width={660}
-          onClose={closeDetail}
+          onClose={() => void closeDetail()}
           title={detail.name}
           subtitle={`وصلت ${relativeTime(detail.createdAt)} · ${formatDate(detail.createdAt)}`}
           footer={
@@ -486,7 +575,7 @@ export default function EnquiriesSection({ toast, confirm, onCountsChanged }: Se
               >
                 حذف الرسالة
               </button>
-              <button type="button" className="adm-link" onClick={closeDetail}>
+              <button type="button" className="adm-link" onClick={() => void closeDetail()}>
                 إغلاق
               </button>
             </>
@@ -510,7 +599,8 @@ export default function EnquiriesSection({ toast, confirm, onCountsChanged }: Se
 
           <Field
             label="ملاحظات خاصة"
-            hint="هذه الملاحظات لا تغادر لوحة التحكم: لا يراها المرسِل ولا تظهر على الموقع."
+            hint="تُحفظ وحدها أثناء الكتابة. لا تغادر لوحة التحكم: لا يراها المرسِل ولا تظهر على الموقع."
+            error={notesError}
           >
             <textarea
               dir="rtl"
@@ -525,15 +615,25 @@ export default function EnquiriesSection({ toast, confirm, onCountsChanged }: Se
           </Field>
 
           <div className="adm-toolbar2">
-            <button
-              type="button"
-              className="btn btn-gold"
-              onClick={saveNotes}
-              disabled={savingNotes || notes === (detail.notes ?? "")}
+            <span
+              className={`adm-saved ${notesSaved && !notesDirty ? "on" : ""}`}
+              aria-live="polite"
             >
-              {savingNotes ? "جارٍ الحفظ…" : "حفظ الملاحظات"}
-            </button>
-            {notesSaved && <span className="adm-saved on">حُفظت ✓</span>}
+              {savingNotes
+                ? "جارٍ حفظ الملاحظات…"
+                : notesDirty
+                  ? notesError
+                    ? ""
+                    : "تُحفظ بعد لحظة…"
+                  : notesSaved
+                    ? "حُفظت الملاحظات ✓"
+                    : ""}
+            </span>
+            {notesError && (
+              <button type="button" className="adm-link" onClick={() => void saveNotes()}>
+                أعيدي محاولة الحفظ
+              </button>
+            )}
           </div>
 
           <div className="adm-kv">

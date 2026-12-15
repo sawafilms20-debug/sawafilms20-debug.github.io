@@ -7,11 +7,14 @@ import {
   BilingualField,
   Dialog,
   EmptyState,
+  LoadError,
   Loading,
   Segmented,
   Toolbar,
+  confirmDiscard,
   formatBytes,
   formatDate,
+  useUnsavedChanges,
 } from "../ui";
 import { MediaThumb, UploadZone, useMediaLibrary, type MediaAsset } from "../MediaPicker";
 import { IconCopy, IconTrash } from "../icons";
@@ -94,6 +97,15 @@ export default function MediaSection({ toast, confirm, newNonce }: SectionProps)
       kind === "all" ? assets : assets.filter((a) => (kind === "pdf" ? isPdf(a) : isImage(a))),
     [assets, kind]
   );
+
+  const altDirty =
+    !!selected && (altAr !== (selected.altAr || "") || altEn !== (selected.altEn || ""));
+  useUnsavedChanges(altDirty);
+
+  const closeDetail = async () => {
+    if (altDirty && !(await confirmDiscard(confirm))) return;
+    setSelected(null);
+  };
 
   const open = (a: LibraryAsset) => {
     setSelected(a);
@@ -189,10 +201,16 @@ export default function MediaSection({ toast, confirm, newNonce }: SectionProps)
           />
         </Toolbar>
 
-        {error && <p className="adm-err">{error}</p>}
+        {error && assets.length > 0 && (
+          <p className="adm-err" role="alert">
+            {error}
+          </p>
+        )}
 
         {loading && !assets.length ? (
           <Loading />
+        ) : error && !assets.length ? (
+          <LoadError message={error} onRetry={() => reload(query)} />
         ) : shown.length ? (
           <div className="adm-media-grid">
             {shown.map((a) => (
@@ -237,7 +255,7 @@ export default function MediaSection({ toast, confirm, newNonce }: SectionProps)
 
       <Dialog
         open={!!selected}
-        onClose={() => setSelected(null)}
+        onClose={() => void closeDetail()}
         title="تفاصيل الملف"
         subtitle={selected?.fileName}
         width={720}

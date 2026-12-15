@@ -5,7 +5,17 @@ import { SITE_URL } from "../config";
 import { ImageField } from "../MediaPicker";
 import { rpc, RpcError } from "../rpc";
 import type { SectionProps } from "../types";
-import { BilingualField, EmptyState, Loading, Toggle, formatDate } from "../ui";
+import {
+  BilingualField,
+  EmptyState,
+  LoadError,
+  Loading,
+  SaveBar,
+  Toggle,
+  confirmDiscard,
+  formatDate,
+  useUnsavedChanges,
+} from "../ui";
 
 type SeoRow = {
   id: number;
@@ -56,15 +66,9 @@ function draftOf(row: SeoRow | null): Draft {
   };
 }
 
-function sameDraft(a: Draft, b: Draft): boolean {
-  return (
-    a.metaTitleAr === b.metaTitleAr &&
-    a.metaTitleEn === b.metaTitleEn &&
-    a.metaDescriptionAr === b.metaDescriptionAr &&
-    a.metaDescriptionEn === b.metaDescriptionEn &&
-    a.ogImage === b.ogImage &&
-    a.noIndex === b.noIndex
-  );
+/** How many of the page's fields differ from what is saved. */
+function changedFields(a: Draft, b: Draft): number {
+  return (Object.keys(a) as (keyof Draft)[]).filter((k) => a[k] !== b[k]).length;
 }
 
 /** Code points, not UTF-16 units — one emoji in a title must count as one. */
@@ -99,10 +103,7 @@ export default function SeoSection({ toast, confirm }: SectionProps) {
         setBaseline(d);
       } catch (e) {
         if (cancelled) return;
-        const message =
-          e instanceof RpcError ? e.message : "تعذّر تحميل بيانات محركات البحث.";
-        setError(message);
-        toast(message, "bad");
+        setError(e instanceof RpcError ? e.message : "تعذّر تحميل بيانات محركات البحث.");
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -110,10 +111,13 @@ export default function SeoSection({ toast, confirm }: SectionProps) {
     return () => {
       cancelled = true;
     };
-  }, [toast, reloadKey]);
+  }, [reloadKey]);
 
   const page = pages.find((p) => p.pageKey === selected) ?? null;
-  const dirty = !sameDraft(draft, baseline);
+  const changedCount = changedFields(draft, baseline);
+  const dirty = changedCount > 0;
+
+  useUnsavedChanges(dirty);
 
   const set = (patch: Partial<Draft>) => {
     setDraft((d) => ({ ...d, ...patch }));
@@ -122,12 +126,14 @@ export default function SeoSection({ toast, confirm }: SectionProps) {
 
   const pick = async (p: SeoPage) => {
     if (p.pageKey === selected) return;
-    if (dirty) {
-      const ok = await confirm(
-        "لديك تعديلات لم تُحفَظ على هذه الصفحة. هل تنتقلين وتتجاهلينها؟",
-        { confirmLabel: "تجاهُل التعديلات" }
-      );
-      if (!ok) return;
+    if (
+      dirty &&
+      !(await confirmDiscard(
+        confirm,
+        "على هذه الصفحة تعديلات لم تُحفظ بعد. هل تنتقلين وتتركينها؟"
+      ))
+    ) {
+      return;
     }
     setSelected(p.pageKey);
     const d = draftOf(p.row);
@@ -154,7 +160,7 @@ export default function SeoSection({ toast, confirm }: SectionProps) {
       setDraft(d);
       setBaseline(d);
       setJustSaved(true);
-      toast("تم حفظ بيانات الصفحة ✓");
+      toast("حُفظت بيانات الصفحة ✓");
     } catch (e) {
       toast(e instanceof RpcError ? e.message : "تعذّر حفظ بيانات الصفحة.", "bad");
     } finally {
@@ -164,10 +170,13 @@ export default function SeoSection({ toast, confirm }: SectionProps) {
 
   if (loading) return <Loading label="جارٍ تحميل صفحات الموقع…" />;
 
+  if (error && !pages.length) {
+    return <LoadError message={error} onRetry={() => setReloadKey((k) => k + 1)} />;
+  }
+
   if (!pages.length) {
     return (
       <>
-        {error && <p className="adm-err" role="alert">{error}</p>}
         <EmptyState
           title="لا توجد صفحات لضبطها"
           body="هنا تُضبط عناوين وأوصاف صفحات الموقع كما تظهر في نتائج جوجل. لم تصل قائمة الصفحات من الخادم — أعيدي المحاولة."
@@ -306,20 +315,17 @@ export default function SeoSection({ toast, confirm }: SectionProps) {
               </small>
             </div>
 
-            <div className="adm-toolbar2" style={{ marginBottom: 0 }}>
-              <button className="btn btn-gold" onClick={save} disabled={!dirty || saving}>
-                {saving ? "جارٍ الحفظ…" : "حفظ"}
-              </button>
-              <span className={`adm-saved ${justSaved && !dirty ? "on" : ""}`}>
-                {dirty
-                  ? "تعديلات لم تُحفَظ"
-                  : justSaved
-                    ? "تم الحفظ ✓"
-                    : page?.row
-                      ? `آخر تحديث ${formatDate(page.row.updatedAt)}`
-                      : "لم تُضبط هذه الصفحة بعد"}
-              </span>
-            </div>
+            <SaveBar
+              count={changedCount}
+              saving={saving}
+              justSaved={justSaved}
+              onSave={save}
+              idleLabel={
+                page?.row
+                  ? `آخر تحديث ${formatDate(page.row.updatedAt)}`
+                  : "لم تُضبط هذه الصفحة بعد"
+              }
+            />
           </div>
 
           <div className="adm-panel">

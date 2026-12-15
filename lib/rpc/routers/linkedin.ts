@@ -97,6 +97,13 @@ export const linkedinRouter: Router = {
       const status = input?.status ?? "new";
       const limit = input?.limit ?? 50;
 
+      // Posts whose article was deleted before articles.delete handed them
+      // back: converted into nothing. Put them back in the queue.
+      await dbq(
+        `UPDATE linkedin_posts SET status = 'new'
+          WHERE status = 'converted' AND "articleId" IS NULL`
+      );
+
       /* Archiving is orthogonal to status: a post keeps whatever it became —
          waiting, or converted into an article — and archiving only decides
          whether it is still on the shelf. So the live tabs all exclude it and
@@ -392,12 +399,18 @@ export const linkedinRouter: Router = {
       tags: z.array(z.string().trim().min(1).max(60)).max(20).optional().default([]),
     }),
     handler: async (input, ctx) => {
-      const post = await one<{ id: number; status: string; postedAt: string | null }>(
-        `SELECT id, status, "postedAt" FROM linkedin_posts WHERE id = $1`,
-        [input.id]
-      );
+      const post = await one<{
+        id: number;
+        status: string;
+        postedAt: string | null;
+        articleId: number | null;
+      }>(`SELECT id, status, "postedAt", "articleId" FROM linkedin_posts WHERE id = $1`, [
+        input.id,
+      ]);
       if (!post) throw errors.notFound();
-      if (post.status === "converted") {
+      // Converted with no article left means the article was deleted; the
+      // post is free to become one again.
+      if (post.status === "converted" && post.articleId !== null) {
         throw errors.conflict("هذا المنشور تحوّل إلى مقال بالفعل.");
       }
       if (await one(`SELECT id FROM articles WHERE slug = $1`, [input.slug])) {

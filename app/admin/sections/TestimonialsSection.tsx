@@ -9,11 +9,15 @@ import {
   Dialog,
   EmptyState,
   Field,
+  LoadError,
   Loading,
   Toggle,
+  confirmDiscard,
+  focusFirstError,
+  useDraft,
+  useUnsavedChanges,
 } from "../ui";
 import { ImageField } from "../MediaPicker";
-import { IconTrash } from "../icons";
 
 type Testimonial = {
   id: number;
@@ -108,16 +112,32 @@ export default function TestimonialsSection({
   confirm,
   newNonce,
   onCountsChanged,
+  intent,
 }: SectionProps) {
   const [items, setItems] = useState<Testimonial[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [tick, setTick] = useState(0);
-  const [draft, setDraft] = useState<Draft | null>(null);
+  const { draft, setDraft, open: openDraft, dirty } = useDraft<Draft>();
   const [saving, setSaving] = useState(false);
+  const [errors, setErrors] = useState<{ quoteAr?: string; authorName?: string; sourceUrl?: string }>(
+    {}
+  );
   const [inviteUrl, setInviteUrl] = useState("");
   const [manualCopy, setManualCopy] = useState(false);
   const [busyId, setBusyId] = useState<number | null>(null);
+
+  useUnsavedChanges(dirty);
+
+  const openEditor = (d: Draft | null) => {
+    setErrors({});
+    openDraft(d);
+  };
+
+  const closeEditor = async () => {
+    if (dirty && !(await confirmDiscard(confirm))) return;
+    openEditor(null);
+  };
 
   const pending = items.filter((t) => t.pendingReview);
   const live = items.filter((t) => !t.pendingReview);
@@ -206,11 +226,30 @@ export default function TestimonialsSection({
   useEffect(() => {
     if (newNonce !== nonceAtMount.current) {
       nonceAtMount.current = newNonce;
-      setDraft(blankDraft());
+      setErrors({});
+      openDraft(blankDraft());
     }
-  }, [newNonce]);
+  }, [newNonce, openDraft]);
 
-  const patch = (p: Partial<Draft>) => setDraft((d) => (d ? { ...d, ...p } : d));
+  // "open:<id>" from the dashboard or the quick search, once the list is in.
+  const intentRef = useRef(intent);
+  useEffect(() => {
+    const i = intentRef.current;
+    if (!i || loading) return;
+    intentRef.current = null;
+    if (!i.startsWith("open:")) return;
+    const hit = items.find((x) => x.id === Number(i.slice(5)));
+    if (hit) openEditor(draftOf(hit));
+  }, [loading, items]);
+
+  const patch = (p: Partial<Draft>) => {
+    setDraft((d) => (d ? { ...d, ...p } : d));
+    setErrors((e) => {
+      const next = { ...e };
+      for (const k of Object.keys(p)) delete next[k as keyof typeof next];
+      return next;
+    });
+  };
 
   const saveOrder = async (ids: number[]) => {
     const before = items;
@@ -261,17 +300,16 @@ export default function TestimonialsSection({
     if (!draft) return;
     const quoteAr = draft.quoteAr.trim();
     const authorName = draft.authorName.trim();
-    if (!quoteAr) {
-      toast("نصّ التوصية بالعربية مطلوب.", "bad");
-      return;
-    }
-    if (!authorName) {
-      toast("اسم صاحب التوصية مطلوب.", "bad");
-      return;
-    }
     const sourceUrl = draft.sourceUrl.trim();
+    const found: typeof errors = {};
+    if (!quoteAr) found.quoteAr = "اكتبي نصّ التوصية بالعربية.";
+    if (!authorName) found.authorName = "اكتبي اسم صاحب التوصية.";
     if (sourceUrl && !/^https?:\/\//i.test(sourceUrl)) {
-      toast("رابط المصدر يبدأ بـ https:// — انسخيه كاملًا من شريط المتصفح.", "bad");
+      found.sourceUrl = "الرابط يبدأ بـ https:// — انسخيه كاملًا من شريط المتصفح.";
+    }
+    if (Object.keys(found).length) {
+      setErrors(found);
+      focusFirstError();
       return;
     }
 
@@ -304,9 +342,9 @@ export default function TestimonialsSection({
         }
       } else {
         await rpc.testimonials.update<Testimonial>({ id: draft.id, ...payload });
-        toast("تم حفظ التوصية ✓");
+        toast("حُفظت التوصية ✓");
       }
-      setDraft(null);
+      openEditor(null);
       setTick((n) => n + 1);
       onCountsChanged();
     } catch (e) {
@@ -404,7 +442,7 @@ export default function TestimonialsSection({
                   </button>
                   <button
                     className="adm-link"
-                    onClick={() => setDraft(draftOf(t))}
+                    onClick={() => openEditor(draftOf(t))}
                     disabled={busyId === t.id}
                   >
                     عدّليها أولًا
@@ -434,18 +472,24 @@ export default function TestimonialsSection({
           أولًا؛ هي التي يقرأها أغلب الزوّار. أي تغيير هنا يظهر على الموقع خلال دقيقة، دون زر النشر.
         </p>
 
-        {error && <p className="adm-err">{error}</p>}
-
         {loading ? (
           <Loading label="جارٍ تحميل التوصيات…" />
+        ) : error ? (
+          <LoadError message={error} onRetry={() => setTick((n) => n + 1)} />
         ) : live.length ? (
           <DragList
             items={live}
             onReorder={saveOrder}
             renderItem={(t) => (
-              <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+              <div className="adm-dragrow-inner">
                 <div className="adm-item-main">
-                  <p className="adm-item-title">{t.authorName}</p>
+                  <button
+                    type="button"
+                    className="adm-item-open adm-item-title"
+                    onClick={() => openEditor(draftOf(t))}
+                  >
+                    {t.authorName}
+                  </button>
                   <span className="adm-item-meta">
                     {byline(t) ? <span>{byline(t)}</span> : <span>بلا مسمّى وظيفي</span>}
                     {absoluteUrl(t.sourceUrl) && (
@@ -468,15 +512,21 @@ export default function TestimonialsSection({
                     onChange={(v) => setVisible(t, v)}
                     label={`إظهار توصية ${t.authorName} على الموقع`}
                   />
-                  <button className="adm-link" onClick={() => setDraft(draftOf(t))}>
+                  <button
+                    type="button"
+                    className="adm-link"
+                    onClick={() => openEditor(draftOf(t))}
+                    aria-label={`تحرير توصية ${t.authorName}`}
+                  >
                     تحرير
                   </button>
                   <button
-                    className="adm-icon-btn"
+                    type="button"
+                    className="adm-link adm-danger"
                     onClick={() => remove(t)}
                     aria-label={`حذف توصية ${t.authorName}`}
                   >
-                    <IconTrash />
+                    حذف
                   </button>
                 </div>
               </div>
@@ -487,7 +537,7 @@ export default function TestimonialsSection({
             title="لا توجد توصيات بعد"
             body="أرسلي رابط التوصيات أعلاه لعملائك، أو انسخي ما كتبوه عنك على LinkedIn وأضيفيه هنا باسم صاحبه ومسمّاه الوظيفي. التوصيات تظهر على الموقع بالترتيب الذي تضعينه."
             actionLabel="أضيفي توصية"
-            onAction={() => setDraft(blankDraft())}
+            onAction={() => openEditor(blankDraft())}
           />
         )}
       </div>
@@ -495,7 +545,7 @@ export default function TestimonialsSection({
       {draft && (
         <Dialog
           open
-          onClose={() => setDraft(null)}
+          onClose={() => void closeEditor()}
           title={
             draft.id === null ? "توصية جديدة" : draft.pending ? "مراجعة التوصية" : "تحرير التوصية"
           }
@@ -514,7 +564,7 @@ export default function TestimonialsSection({
                 <button className="adm-link" onClick={() => save(false)} disabled={saving}>
                   احفظي دون نشر
                 </button>
-                <button className="adm-link" onClick={() => setDraft(null)} disabled={saving}>
+                <button className="adm-link" onClick={() => void closeEditor()} disabled={saving}>
                   إلغاء
                 </button>
               </>
@@ -523,7 +573,7 @@ export default function TestimonialsSection({
               <button className="btn btn-gold" onClick={() => save()} disabled={saving}>
                 {saving ? "جارٍ الحفظ…" : "حفظ"}
               </button>
-              <button className="adm-link" onClick={() => setDraft(null)} disabled={saving}>
+              <button className="adm-link" onClick={() => void closeEditor()} disabled={saving}>
                 إلغاء
               </button>
             </>
@@ -542,6 +592,7 @@ export default function TestimonialsSection({
           <BilingualField
             label="نصّ التوصية"
             required
+            error={errors.quoteAr}
             multiline
             rows={5}
             valueAr={draft.quoteAr}
@@ -553,6 +604,7 @@ export default function TestimonialsSection({
           <Field
             label="اسم صاحب التوصية"
             required
+            error={errors.authorName}
             hint="اسم الشخص يُكتب كما يكتبه هو، ولا يُترجَم — بعض الأسماء بالحروف اللاتينية وبعضها بالعربية، وكلاهما صحيح هنا."
           >
             <input
@@ -587,6 +639,7 @@ export default function TestimonialsSection({
 
           <Field
             label="رابط التوصية الأصلية على LinkedIn"
+            error={errors.sourceUrl}
             hint="يُستخدم للرجوع إلى المصدر عند الحاجة، ولا يظهر للزوّار."
           >
             <input

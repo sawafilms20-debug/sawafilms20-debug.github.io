@@ -2,15 +2,31 @@ import { z } from "zod";
 import matter from "gray-matter";
 import { adminProcedure, errors, type Router } from "../core";
 import { dbq, one } from "@/lib/db";
-import { publish } from "@/lib/publish";
+import { publish, runPublish } from "@/lib/publish";
+import { getPublishState } from "@/lib/publishState";
 import { listDir, readRepoFile } from "@/lib/github";
 import { readingMinutes } from "./articles";
 
 export const publishRouter: Router = {
+  /** When the site was last published and how many saved edits are not on it
+   *  yet. Drives the header button and the home screen. */
+  status: adminProcedure({
+    input: z.object({}).optional(),
+    handler: async () => getPublishState(),
+  }),
+
   /** What a publish would write, without touching the repository. */
   preview: adminProcedure({
     input: z.object({}).optional(),
-    handler: async () => publish(true),
+    handler: async () => {
+      const r = await publish(true);
+      return {
+        articles: r.articles,
+        overrides: r.overrides,
+        unimported: r.unimported,
+        warnings: r.warnings,
+      };
+    },
   }),
 
   run: adminProcedure({
@@ -18,11 +34,11 @@ export const publishRouter: Router = {
     // able to fire it thirty times.
     rateLimit: { max: 12, windowMs: 10 * 60 * 1000, scope: "publish" },
     input: z.object({}).optional(),
-    handler: async () => {
+    handler: async (_input, ctx) => {
       if (!process.env.GITHUB_TOKEN) {
         throw errors.badRequest("GITHUB_TOKEN غير مضبوط على الخادم، فلا يمكن النشر.");
       }
-      return publish(false);
+      return runPublish({ auto: false, byUser: ctx.admin.id });
     },
   }),
 

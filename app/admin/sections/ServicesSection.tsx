@@ -10,11 +10,15 @@ import {
   Dialog,
   EmptyState,
   Field,
+  LoadError,
   Loading,
   Toggle,
+  confirmDiscard,
+  focusFirstError,
+  useDraft,
+  useUnsavedChanges,
 } from "../ui";
 import { ImageField } from "../MediaPicker";
-import { IconTrash } from "../icons";
 
 type Service = {
   id: number;
@@ -82,13 +86,27 @@ export default function ServicesSection({
   confirm,
   newNonce,
   onCountsChanged,
+  intent,
 }: SectionProps) {
   const [items, setItems] = useState<Service[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [tick, setTick] = useState(0);
-  const [draft, setDraft] = useState<Draft | null>(null);
+  const { draft, setDraft, open: openDraft, dirty } = useDraft<Draft>();
   const [saving, setSaving] = useState(false);
+  const [errors, setErrors] = useState<{ titleAr?: string; slug?: string }>({});
+
+  useUnsavedChanges(dirty);
+
+  const openEditor = (d: Draft | null) => {
+    setErrors({});
+    openDraft(d);
+  };
+
+  const closeEditor = async () => {
+    if (dirty && !(await confirmDiscard(confirm))) return;
+    openEditor(null);
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -121,11 +139,31 @@ export default function ServicesSection({
   useEffect(() => {
     if (newNonce !== nonceAtMount.current) {
       nonceAtMount.current = newNonce;
-      setDraft(blankDraft());
+      setErrors({});
+      openDraft(blankDraft());
     }
-  }, [newNonce]);
+  }, [newNonce, openDraft]);
 
-  const patch = (p: Partial<Draft>) => setDraft((d) => (d ? { ...d, ...p } : d));
+  // "open:<id>" from the dashboard or the quick search, once the list is in.
+  const intentRef = useRef(intent);
+  useEffect(() => {
+    const i = intentRef.current;
+    if (!i || loading) return;
+    intentRef.current = null;
+    if (!i.startsWith("open:")) return;
+    const hit = items.find((x) => x.id === Number(i.slice(5)));
+    if (hit) openEditor(draftOf(hit));
+  }, [loading, items]);
+
+  const patch = (p: Partial<Draft>) => {
+    setDraft((d) => (d ? { ...d, ...p } : d));
+    // An error goes away as soon as she touches the field it was about.
+    setErrors((e) => {
+      const next = { ...e };
+      for (const k of Object.keys(p)) delete next[k as keyof typeof next];
+      return next;
+    });
+  };
 
   const saveOrder = async (ids: number[]) => {
     const before = items;
@@ -174,19 +212,20 @@ export default function ServicesSection({
     if (!draft) return;
     const titleAr = draft.titleAr.trim();
     const slug = draft.slug.trim().toLowerCase();
-    if (!titleAr) {
-      toast("عنوان الخدمة بالعربية مطلوب.", "bad");
-      return;
+    const found: { titleAr?: string; slug?: string } = {};
+    if (!titleAr) found.titleAr = "اكتبي عنوان الخدمة بالعربية.";
+    if (!slug) found.slug = "اختاري الصفحة التي تفتحها البطاقة.";
+    else if (!/^[a-z0-9-]+$/.test(slug)) {
+      found.slug = "المعرّف يُكتب بحروف لاتينية صغيرة وأرقام وشرطات فقط.";
+    } else {
+      /* The column is UNIQUE. Caught here, the operator reads why in Arabic;
+         left to Postgres, she reads its English constraint text instead. */
+      const clash = items.find((x) => x.slug === slug && x.id !== draft.id);
+      if (clash) found.slug = `هذه الصفحة مرتبطة ببطاقة «${clash.titleAr}». اختاري صفحة أخرى.`;
     }
-    if (!/^[a-z0-9-]+$/.test(slug)) {
-      toast("المعرّف يُكتب بحروف لاتينية صغيرة وأرقام وشرطات فقط.", "bad");
-      return;
-    }
-    /* The column is UNIQUE. Caught here, the operator reads why in Arabic;
-       left to Postgres, she reads its English constraint text instead. */
-    const clash = items.find((x) => x.slug === slug && x.id !== draft.id);
-    if (clash) {
-      toast(`المعرّف «${slug}» مستخدَم في «${clash.titleAr}». اختاري معرّفًا آخر.`, "bad");
+    if (found.titleAr || found.slug) {
+      setErrors(found);
+      focusFirstError();
       return;
     }
 
@@ -208,9 +247,9 @@ export default function ServicesSection({
         toast("تمت إضافة الخدمة ✓");
       } else {
         await rpc.services.update<Service>({ id: draft.id, ...payload });
-        toast("تم حفظ الخدمة ✓");
+        toast("حُفظت الخدمة ✓");
       }
-      setDraft(null);
+      openEditor(null);
       setTick((t) => t + 1);
       onCountsChanged();
     } catch (e) {
@@ -233,18 +272,24 @@ export default function ServicesSection({
           لتغيير ترتيبها على الصفحة الرئيسية — يُحفظ الترتيب فور تغييره.
         </p>
 
-        {error && <p className="adm-err">{error}</p>}
-
         {loading ? (
           <Loading label="جارٍ تحميل الخدمات…" />
+        ) : error ? (
+          <LoadError message={error} onRetry={() => setTick((t) => t + 1)} />
         ) : items.length ? (
           <DragList
             items={items}
             onReorder={saveOrder}
             renderItem={(s) => (
-              <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+              <div className="adm-dragrow-inner">
                 <div className="adm-item-main">
-                  <p className="adm-item-title">{s.titleAr}</p>
+                  <button
+                    type="button"
+                    className="adm-item-open adm-item-title"
+                    onClick={() => openEditor(draftOf(s))}
+                  >
+                    {s.titleAr}
+                  </button>
                   <p className="adm-item-sub">{s.summaryAr || "بلا ملخّص بعد"}</p>
                   <span className="adm-item-meta">
                     <span className="adm-chip" dir="ltr">
@@ -263,15 +308,21 @@ export default function ServicesSection({
                     onChange={(v) => setActive(s, v)}
                     label={`إظهار ${s.titleAr} على الموقع`}
                   />
-                  <button className="adm-link" onClick={() => setDraft(draftOf(s))}>
+                  <button
+                    type="button"
+                    className="adm-link"
+                    onClick={() => openEditor(draftOf(s))}
+                    aria-label={`تحرير ${s.titleAr}`}
+                  >
                     تحرير
                   </button>
                   <button
-                    className="adm-icon-btn"
+                    type="button"
+                    className="adm-link adm-danger"
                     onClick={() => remove(s)}
                     aria-label={`حذف ${s.titleAr}`}
                   >
-                    <IconTrash />
+                    حذف
                   </button>
                 </div>
               </div>
@@ -282,7 +333,7 @@ export default function ServicesSection({
             title="لا توجد خدمات بعد"
             body="الخدمات هي البطاقات الثلاث على الصفحة الرئيسية: خدمات LinkedIn، كتابة المقالات، وسيناريو الفيديو. أضيفي أول بطاقة واختاري لها المعرّف الذي يوافق صفحتها."
             actionLabel="أضيفي خدمة"
-            onAction={() => setDraft(blankDraft())}
+            onAction={() => openEditor(blankDraft())}
           />
         )}
       </div>
@@ -290,7 +341,7 @@ export default function ServicesSection({
       {draft && (
         <Dialog
           open
-          onClose={() => setDraft(null)}
+          onClose={() => void closeEditor()}
           title={draft.id === null ? "خدمة جديدة" : "تحرير الخدمة"}
           subtitle="العنوان والملخّص يظهران على البطاقة، ونصّ الصفحة يظهر داخل صفحة الخدمة."
           width={780}
@@ -299,15 +350,21 @@ export default function ServicesSection({
               <button className="btn btn-gold" onClick={save} disabled={saving}>
                 {saving ? "جارٍ الحفظ…" : "حفظ"}
               </button>
-              <button className="adm-link" onClick={() => setDraft(null)} disabled={saving}>
+              <button className="adm-link" onClick={() => void closeEditor()} disabled={saving}>
                 إلغاء
               </button>
+              {dirty && (
+                <span className="adm-saved" style={{ marginInlineStart: "auto" }}>
+                  تعديلات لم تُحفظ بعد
+                </span>
+              )}
             </>
           }
         >
           <BilingualField
             label="عنوان الخدمة"
             required
+            error={errors.titleAr}
             valueAr={draft.titleAr}
             valueEn={draft.titleEn}
             onAr={(v) => patch({ titleAr: v })}
@@ -345,6 +402,7 @@ export default function ServicesSection({
             <Field
               label="الصفحة التي تفتحها البطاقة"
               required
+              error={errors.slug}
               hint={draft.slug ? `${SITE_URL}/${draft.slug}/` : "اختاري إحدى صفحات الخدمات الثلاث."}
             >
               <select value={draft.slug} onChange={(e) => patch({ slug: e.target.value })}>

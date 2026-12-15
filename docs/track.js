@@ -1,87 +1,292 @@
 /* Raheeq site analytics — tiny, privacy-light, no cookies-for-tracking-networks.
-   Sends pageviews + CTA clicks to the admin's ingest endpoint. */
+   Sends pageviews, reading time, CTA clicks and form results to the admin's
+   ingest endpoint. public/track.js and docs/track.js must stay identical. */
 (function () {
   var ENDPOINT = "https://rak-production.up.railway.app/api/track";
   try {
     if (location.pathname.indexOf("/admin") === 0) return; // never track the admin
 
-    function rid() {
-      return (
-        Date.now().toString(36) + Math.random().toString(36).slice(2, 10)
-      );
+    var qs = new URLSearchParams(location.search);
+    var SELF = /(^|\.)(raheeqkanjo\.com|rak-production\.up\.railway\.app|localhost|127\.0\.0\.1)$/i;
+
+    // Storage can throw (blocked site data, some private windows). Fall back to
+    // memory so the page still counts once instead of not at all.
+    var mem = {};
+    function get(k) {
+      try {
+        return localStorage.getItem(k);
+      } catch (e) {
+        return mem[k] == null ? null : mem[k];
+      }
     }
+    function set(k, v) {
+      try {
+        if (v == null) localStorage.removeItem(k);
+        else localStorage.setItem(k, v);
+      } catch (e) {
+        mem[k] = v;
+      }
+    }
+
+    /* Owner opt-out: opening any page with ?rk_ignore=1 stops counting this
+       browser, ?rk_ignore=0 starts again. */
+    if (qs.get("rk_ignore") === "1") set("rk_ignore", "1");
+    if (qs.get("rk_ignore") === "0") set("rk_ignore", null);
+    function ignored() {
+      return get("rk_ignore") === "1" || navigator.webdriver === true;
+    }
+
+    function rid() {
+      return Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+    }
+    function hostOf(url) {
+      try {
+        return new URL(url).hostname.toLowerCase().replace(/^www\./, "");
+      } catch (e) {
+        return "";
+      }
+    }
+
     // long-lived visitor id
-    var vid = localStorage.getItem("rk_vid");
+    var vid = get("rk_vid");
     if (!vid) {
       vid = rid();
-      localStorage.setItem("rk_vid", vid);
+      set("rk_vid", vid);
     }
-    // 30-min session id
-    var now = Date.now();
-    var sid = sessionStorage.getItem("rk_sid");
-    var last = +sessionStorage.getItem("rk_sid_t") || 0;
-    if (!sid || now - last > 30 * 60 * 1000) sid = rid();
-    sessionStorage.setItem("rk_sid", sid);
-    sessionStorage.setItem("rk_sid_t", String(now));
 
-    var qs = new URLSearchParams(location.search);
-    function send(body) {
+    /* Session: shared by every tab of this browser, and it ends after 30
+       minutes with no activity at all (not 30 minutes after the last page
+       load), so a long read in one tab does not split the visit. */
+    var IDLE = 30 * 60 * 1000;
+    function session() {
+      var now = Date.now();
+      var sid = get("rk_sid");
+      var last = +get("rk_sid_t") || 0;
+      if (!sid || now - last > IDLE) {
+        sid = rid();
+        set("rk_sid", sid);
+      }
+      set("rk_sid_t", String(now));
+      return sid;
+    }
+    var lastTouch = 0;
+    function touch() {
+      var now = Date.now();
+      if (now - lastTouch < 15000) return; // at most one write per 15s
+      lastTouch = now;
+      var last = +get("rk_sid_t") || 0;
+      if (get("rk_sid") && now - last <= IDLE) set("rk_sid_t", String(now));
+    }
+
+    function send(body, sid) {
+      if (ignored()) return;
+      if (sid) {
+        // the page's own visit: keep it alive, but never move it to a new one
+        if (get("rk_sid") === sid) set("rk_sid_t", String(Date.now()));
+      } else sid = session();
       body.sid = sid;
       body.vid = vid;
+      var json = JSON.stringify(body);
+      /* text/plain is a CORS-safelisted type, so the beacon goes out as one
+         simple POST. application/json would need a preflight, which a beacon
+         cannot pass here and which Safari and Firefox then drop silently. */
       try {
-        var blob = new Blob([JSON.stringify(body)], { type: "application/json" });
+        var blob = new Blob([json], { type: "text/plain;charset=UTF-8" });
         if (navigator.sendBeacon && navigator.sendBeacon(ENDPOINT, blob)) return;
       } catch (e) {}
-      fetch(ENDPOINT, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-        keepalive: true,
-      }).catch(function () {});
+      try {
+        fetch(ENDPOINT, {
+          method: "POST",
+          headers: { "Content-Type": "text/plain;charset=UTF-8" },
+          body: json,
+          keepalive: true,
+          credentials: "omit",
+        }).catch(function () {});
+      } catch (e) {}
     }
 
-    send({
-      type: "pageview",
-      path: location.pathname,
-      referrer: document.referrer || "",
-      utm_source: qs.get("utm_source") || "",
-      utm_medium: qs.get("utm_medium") || "",
-      utm_campaign: qs.get("utm_campaign") || "",
+    /* ------------------------------------------------------------ the page */
+
+    var pageSid = "";
+    var visibleMs = 0;
+    var shownAt = 0;
+    var maxScroll = 0;
+    var sentLeave = true;
+
+    function scrollPct() {
+      var d = document.documentElement;
+      var h = Math.max(d.scrollHeight, document.body ? document.body.scrollHeight : 0);
+      if (!h) return 100;
+      return Math.min(100, Math.round(((window.scrollY || d.scrollTop || 0) + window.innerHeight) / h * 100));
+    }
+
+    function pageview() {
+      pageSid = session();
+      var ref = document.referrer || "";
+      var refHost = hostOf(ref);
+      if (SELF.test(refHost)) ref = ""; // an internal click is not a source
+      var src = {
+        utm_source: qs.get("utm_source") || "",
+        utm_medium: qs.get("utm_medium") || "",
+        utm_campaign: qs.get("utm_campaign") || "",
+      };
+      /* Where this visit started, kept so a message or a signup later in the
+         same visit can say which source brought it. */
+      var prev;
+      try {
+        prev = JSON.parse(get("rk_src") || "null");
+      } catch (e) {
+        prev = null;
+      }
+      if (!prev || prev.sid !== pageSid) {
+        set(
+          "rk_src",
+          JSON.stringify({
+            sid: pageSid,
+            utm_source: src.utm_source,
+            utm_medium: src.utm_medium,
+            utm_campaign: src.utm_campaign,
+            ref: ref ? refHost : "",
+          })
+        );
+      }
+      visibleMs = 0;
+      shownAt = document.visibilityState === "visible" ? Date.now() : 0;
+      maxScroll = scrollPct();
+      sentLeave = false;
+      send(
+        {
+          type: "pageview",
+          path: location.pathname,
+          referrer: ref,
+          utm_source: src.utm_source,
+          utm_medium: src.utm_medium,
+          utm_campaign: src.utm_campaign,
+        },
+        pageSid
+      );
+    }
+
+    function leave() {
+      if (sentLeave) return;
+      sentLeave = true;
+      if (shownAt) {
+        visibleMs += Date.now() - shownAt;
+        shownAt = 0;
+      }
+      send(
+        {
+          type: "leave",
+          path: location.pathname,
+          duration: Math.round(visibleMs / 1000),
+          data: { scroll: Math.max(0, Math.min(100, maxScroll)) },
+        },
+        pageSid
+      );
+    }
+
+    var ticking = false;
+    window.addEventListener(
+      "scroll",
+      function () {
+        touch();
+        if (ticking) return;
+        ticking = true;
+        requestAnimationFrame(function () {
+          ticking = false;
+          var p = scrollPct();
+          if (p > maxScroll) maxScroll = p;
+        });
+      },
+      { passive: true }
+    );
+    ["keydown", "pointerdown"].forEach(function (t) {
+      document.addEventListener(t, touch, { passive: true, capture: true });
+    });
+    document.addEventListener("visibilitychange", function () {
+      if (document.visibilityState === "hidden") leave();
+      else if (!sentLeave && !shownAt) shownAt = Date.now();
+    });
+    window.addEventListener("pagehide", leave);
+    // Back/forward cache: the page comes back without reloading the script.
+    window.addEventListener("pageshow", function (e) {
+      if (e.persisted) pageview();
     });
 
-    // CTA / conversion clicks
+    // A prerendered page that is never opened is not a visit.
+    if (document.prerendering) {
+      document.addEventListener("prerenderingchange", pageview, { once: true });
+    } else {
+      pageview();
+    }
+
+    /* ----------------------------------------------------------- the clicks */
+
+    function ctaName(el) {
+      var cta = el.getAttribute("data-cta");
+      if (cta) return cta.slice(0, 60);
+      var href = el.getAttribute("href") || "";
+      if (/^mailto:/i.test(href)) return "email";
+      if (/^tel:/i.test(href)) return "phone";
+      if (/wa\.me|whatsapp/i.test(href)) return "whatsapp";
+      if (/linkedin\.com/i.test(href)) return "linkedin";
+      var u;
+      try {
+        u = new URL(href, location.href);
+      } catch (e) {
+        return "cta";
+      }
+      if (u.host === location.host || SELF.test(u.hostname)) {
+        if (u.pathname.indexOf("/contact") === 0) return "go_contact";
+        return "cta:" + u.pathname.slice(0, 60);
+      }
+      return "cta";
+    }
+
     document.addEventListener(
       "click",
       function (e) {
-        var el = e.target && e.target.closest
-          ? e.target.closest("[data-cta],a.nav-cta,a.btn-gold,a.btn,a[href^='mailto'],a[href^='https://wa.me'],a[href*='whatsapp']")
-          : null;
+        var el =
+          e.target && e.target.closest
+            ? e.target.closest(
+                "[data-cta],a.nav-cta,a.btn-gold,a.btn,a[href^='mailto'],a[href^='tel:'],a[href*='wa.me'],a[href*='whatsapp'],a[href*='linkedin.com']"
+              )
+            : null;
         if (!el) return;
-        var name =
-          el.getAttribute("data-cta") ||
-          (el.getAttribute("href") || "").slice(0, 40) ||
-          (el.textContent || "").trim().slice(0, 40) ||
-          "cta";
-        send({ type: "event", event_name: name, path: location.pathname });
+        send({ type: "event", event_name: ctaName(el), path: location.pathname });
       },
       true
     );
 
-    document.addEventListener(
-      "submit",
-      function () {
-        send({ type: "event", event_name: "form_submit", path: location.pathname });
-      },
-      true
-    );
+    /* For the site's own forms: report a result only once the server has
+       accepted it, and read where this visit came from. */
+    window.rkTrack = function (name, data) {
+      if (!name) return;
+      send({ type: "event", event_name: String(name).slice(0, 80), path: location.pathname, data: data || undefined });
+    };
+    window.rkSource = function () {
+      try {
+        var s = JSON.parse(get("rk_src") || "{}") || {};
+        return {
+          utm_source: s.utm_source || "",
+          utm_medium: s.utm_medium || "",
+          utm_campaign: s.utm_campaign || "",
+          ref: s.ref || "",
+        };
+      } catch (e) {
+        return {};
+      }
+    };
+  } catch (e) {}
 
-    /* Runtime errors on the live site, so a page that breaks for visitors shows
-       up in the dashboard instead of only in someone's console. Capped at three
-       reports per page load: one broken handler in a loop would otherwise
-       hammer the endpoint from every visitor at once. */
+  /* Runtime errors on the live site, so a page that breaks for visitors shows
+     up in the dashboard instead of only in someone's console. Capped at three
+     reports per page load: one broken handler in a loop would otherwise
+     hammer the endpoint from every visitor at once. */
+  try {
     var ERR_ENDPOINT = ENDPOINT.replace(/\/api\/track$/, "/api/error");
     var errCount = 0;
-    function report(message, stack) {
+    var report = function (message, stack) {
       if (errCount >= 3 || !message) return;
       errCount++;
       try {
@@ -96,7 +301,7 @@
           keepalive: true,
         }).catch(function () {});
       } catch (e) {}
-    }
+    };
     window.addEventListener("error", function (e) {
       report(e.message, e.error && e.error.stack);
     });
