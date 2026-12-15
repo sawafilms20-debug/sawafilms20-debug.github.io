@@ -1,0 +1,69 @@
+/* ===== alignment fixes and four drawings (December) =====
+   Kept in its own file so the change reads as one piece. The drawings are
+   generated line art keyed to transparency and recoloured to the same ink as
+   the service illustrations (170,134,66), so they sit on the paper like the
+   rest of the set rather than on top of it. */
+
+/* ---------- footer: one centred axis ----------
+   The logo, the links and the icons were centred while the tagline, the
+   closing line and the copyright hung off the right edge. */
+.foot2 .wrap{text-align:center}
+.foot2 .foot-brand{justify-items:center}
+.foot2 .foot-tag,.foot2 .foot-line{text-wrap:balance}
+
+/* ---------- links inside running copy ----------
+   «مقال على موقعك», «سكريبت فيديو» and «مقالات مدونتي» were browser blue. */
+.list-close a,.page-lead a{
+  color:var(--gold-text);text-decoration:underline;
+  text-decoration-color:var(--gold-soft);text-decoration-thickness:1.5px;
+  text-underline-offset:6px;transition:color .25s,text-decoration-color .25s;
+}
+.list-close a:hover,.page-lead a:hover{color:var(--espresso);text-decoration-color:var(--gold)}
+/* a centred closing line as wide as the whole wrap reads as a slab */
+.list-close{max-width:62ch;margin-inline:auto}
+
+/* ---------- contact: one axis ----------
+   The heading and both leads sat on the right while the chips, the seal and
+   the form under them were centred. Centred throughout, like /recommend; the
+   gold rule moves from the side of the closing lead to above it. */
+.contact-head{text-align:center}
+.contact-head .page-lead{margin-inline:auto}
+.contact-head .page-lead.strong{padding-inline-start:0;padding-top:18px}
+.contact-head .page-lead.strong::before{
+  top:0;bottom:auto;inset-inline-start:calc(50% - 28px);
+  width:56px;height:3px;background:linear-gradient(90deg,var(--gold),var(--gold-soft));
+}
+
+/* ---------- home, «لا تعرف من أين تبدأ»: the thread ----------
+   A tangle on the right, the loose end pulled free and calmed into one line
+   that ends in a flourish on the left: read in the page's own direction. */
+.pain-thread{display:block;width:min(600px,92%);height:auto;margin:0 auto clamp(14px,2.2vw,24px)}
+
+/* ---------- home, «أكتب من صوتك»: the voice resonating ----------
+   One drawing, mirrored for the far side, in the empty margins either side of
+   the lines. Below 1100px there is no margin to hold them, so they go. */
+.voice-band{overflow:clip}
+.voice-band > .wrap{position:relative;z-index:1}
+.vb-arc{
+  position:absolute;top:50%;z-index:0;height:min(80%,340px);width:auto;max-width:none;
+  opacity:.85;pointer-events:none;user-select:none;transform:translateY(-50%);
+}
+.vb-arc-r{left:calc(50% + 310px)}
+.vb-arc-l{right:calc(50% + 310px);transform:translateY(-50%) scaleX(-1)}
+@media(max-width:1099px){.vb-arc{display:none}}
+
+/* ---------- blog index: «خلينا نحكي» over coffee ----------
+   A pseudo-element rather than markup, because this page is generated
+   (lib/siteGen.ts) on both the build and the dashboard's publish path. */
+main.page{padding-top:clamp(108px,14vh,150px)}
+main.page::before{
+  content:"";display:block;width:clamp(140px,14vw,180px);aspect-ratio:400/446;
+  margin:0 auto 6px;background:url(/art-coffee.webp) center/contain no-repeat;
+}
+
+/* ---------- /recommend: a pen writing something kind ---------- */
+.rf-head{padding-top:clamp(108px,14vh,150px)}
+.rf-head::before{
+  content:"";display:block;width:clamp(150px,14vw,186px);aspect-ratio:560/464;
+  margin:0 auto clamp(8px,1.4vw,14px);background:url(/art-pen.webp) center/contain no-repeat;
+}

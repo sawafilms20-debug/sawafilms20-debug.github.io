@@ -130,6 +130,19 @@ export default function Home() {
         {/* ======== PROBLEM ======== */}
         <section className="chapter wrap">
           <div className="pain">
+            {/* the tangle and the loose end: «لا تعرف من أين تبدأ» is a thread
+                with no end in sight, and the section is where the end is found */}
+            <img
+              className="pain-thread rv"
+              src="/art-thread.webp"
+              srcSet="/art-thread-600.webp 600w, /art-thread.webp 1200w"
+              sizes="(min-width: 680px) 600px, 92vw"
+              alt=""
+              aria-hidden="true"
+              loading="lazy"
+              width={1200}
+              height={338}
+            />
             <h2 className="ch-title rv d1">
               لديك الكثير لتقوله .. لكن <em>لا تعرف من أين تبدأ</em>
             </h2>
@@ -242,6 +255,10 @@ export default function Home() {
 
         {/* ======== VOICE ======== */}
         <div className="voice-band">
+          {/* her voice resonating: one drawing, mirrored for the other side.
+              Wide screens only; a phone has no margin to hold them */}
+          <img className="vb-arc vb-arc-r" src="/art-voice.webp" alt="" aria-hidden="true" loading="lazy" width={540} height={694} />
+          <img className="vb-arc vb-arc-l" src="/art-voice.webp" alt="" aria-hidden="true" loading="lazy" width={540} height={694} />
           <div className="wrap">
             <div className="ch-head rv">
               <h2 className="ch-title">أكتب من <em>صوتك</em></h2>
