@@ -762,4 +762,103 @@ export const MIGRATIONS: Migration[] = [
         FOR EACH ROW EXECUTE FUNCTION rk_article_content_touch();
     `,
   },
+
+  {
+    id: "023_email_notices",
+    sql: `
+      -- An email to her inbox whenever someone writes through the site. The
+      -- dashboard cannot send mail itself (Railway closes SMTP on this plan),
+      -- so a small Google Apps Script does: the dashboard posts each notice to
+      -- the script's web address and the script mails it from Gmail
+      -- (lib/notify.ts, scripts/notify-apps-script.gs). One row. The address
+      -- is never sent back to the screen once saved.
+      CREATE TABLE IF NOT EXISTS notify_settings (
+        id               INT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+        "hookUrl"        TEXT,
+        -- Where the script said it sends when it was connected. The script
+        -- decides; this is only shown.
+        recipient        TEXT,
+        enquiries        BOOLEAN NOT NULL DEFAULT TRUE,
+        recommendations  BOOLEAN NOT NULL DEFAULT TRUE,
+        subscribers      BOOLEAN NOT NULL DEFAULT TRUE,
+        "connectedAt"    TIMESTAMPTZ,
+        "connectedBy"    INT REFERENCES admin_users(id) ON DELETE SET NULL,
+        "lastSentAt"     TIMESTAMPTZ,
+        -- What went wrong last, as a kind the dashboard words in its own
+        -- language, plus the script's own words.
+        "lastProblem"    TEXT,
+        "lastError"      TEXT,
+        "lastErrorAt"    TIMESTAMPTZ
+      );
+
+      -- One row per thing that happened. What the email says is read from
+      -- the thing itself when it goes out, so a message deleted as spam in
+      -- the meantime is never announced.
+      CREATE TABLE IF NOT EXISTS notify_queue (
+        id           SERIAL PRIMARY KEY,
+        kind         TEXT NOT NULL CHECK (kind IN ('enquiry','recommendation','subscriber')),
+        "refId"      INT NOT NULL,
+        "createdAt"  TIMESTAMPTZ NOT NULL DEFAULT now(),
+        "nextAt"     TIMESTAMPTZ NOT NULL DEFAULT now(),
+        -- Set while a server is sending it, so two servers side by side
+        -- during a deploy never both send it.
+        "claimedAt"  TIMESTAMPTZ,
+        attempts     INT NOT NULL DEFAULT 0,
+        "sentAt"     TIMESTAMPTZ,
+        -- Still failing a day later: kept for the count, not tried again.
+        "gaveUpAt"   TIMESTAMPTZ,
+        "lastError"  TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_notify_queue_due
+        ON notify_queue("nextAt") WHERE "sentAt" IS NULL AND "gaveUpAt" IS NULL;
+
+      -- Queued by the database itself, so every way in is covered: the
+      -- contact form, the recommendation page (which may arrive through the
+      -- contact endpoint, see 018) and the blog's subscribe form. Nothing is
+      -- queued while no script is connected or while that kind is switched
+      -- off, so connecting later never sends a backlog of old news.
+      CREATE OR REPLACE FUNCTION rk_notify_enqueue() RETURNS trigger AS $$
+      BEGIN
+        IF EXISTS (
+          SELECT 1 FROM notify_settings s
+           WHERE s."hookUrl" IS NOT NULL
+             AND CASE TG_ARGV[0]
+                   WHEN 'enquiry' THEN s.enquiries
+                   WHEN 'recommendation' THEN s.recommendations
+                   WHEN 'subscriber' THEN s.subscribers
+                   ELSE FALSE
+                 END
+        ) THEN
+          INSERT INTO notify_queue (kind, "refId") VALUES (TG_ARGV[0], NEW.id);
+        END IF;
+        RETURN NULL;
+      END;
+      $$ LANGUAGE plpgsql;
+
+      -- A message sent just now. One brought in from the file the site used
+      -- before the database (publish.importLegacy) keeps its old date.
+      DROP TRIGGER IF EXISTS trg_notify_enquiry ON enquiries;
+      CREATE TRIGGER trg_notify_enquiry AFTER INSERT ON enquiries
+        FOR EACH ROW WHEN (NEW."createdAt" > now() - interval '1 hour')
+        EXECUTE FUNCTION rk_notify_enqueue('enquiry');
+
+      -- Only what someone else sent and is waiting for her, never her own.
+      DROP TRIGGER IF EXISTS trg_notify_recommendation ON testimonials;
+      CREATE TRIGGER trg_notify_recommendation AFTER INSERT ON testimonials
+        FOR EACH ROW WHEN (NEW."pendingReview")
+        EXECUTE FUNCTION rk_notify_enqueue('recommendation');
+      -- Sending it again replaces the one still waiting (app/api/recommend).
+      DROP TRIGGER IF EXISTS trg_notify_recommendation_again ON testimonials;
+      CREATE TRIGGER trg_notify_recommendation_again AFTER UPDATE OF "submittedAt" ON testimonials
+        FOR EACH ROW WHEN (NEW."pendingReview" AND NEW."submittedAt" IS DISTINCT FROM OLD."submittedAt")
+        EXECUTE FUNCTION rk_notify_enqueue('recommendation');
+
+      -- A signup through the blog's form. Someone already on the list who
+      -- signs up again is an UPDATE, and stays quiet.
+      DROP TRIGGER IF EXISTS trg_notify_subscriber ON newsletter_subscribers;
+      CREATE TRIGGER trg_notify_subscriber AFTER INSERT ON newsletter_subscribers
+        FOR EACH ROW WHEN (NEW.source = 'blog-subscribe')
+        EXECUTE FUNCTION rk_notify_enqueue('subscriber');
+    `,
+  },
 ];

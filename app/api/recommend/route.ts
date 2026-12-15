@@ -7,6 +7,7 @@ import { isValidEmail } from "@/lib/email";
 import { mediaUrl, safeStorageKey, sniffMime } from "@/lib/media";
 import { imageSize } from "@/lib/imageSize";
 import { RECOMMEND_LIMITS as L } from "@/lib/recommend";
+import { kickNotices } from "@/lib/notify";
 
 /* Where the recommendation form posts.
 
@@ -161,5 +162,7 @@ export async function POST(req: Request) {
     return fail("تعذّر حفظ التوصية. حاول مرة أخرى.", 500);
   }
 
+  // The email to her inbox, if alerts are on (lib/notify.ts).
+  kickNotices();
   return NextResponse.json({ ok: true }, { headers: cors });
 }

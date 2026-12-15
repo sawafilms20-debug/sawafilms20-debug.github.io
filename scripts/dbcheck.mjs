@@ -1984,6 +1984,265 @@ await check("google.disconnect deletes the key and everything kept from Google",
   assert(rows[0].l === 0 && rows[0].c === 0, show(rows[0]));
 });
 
+/* ------------------------------------------------------------ email alerts */
+
+console.log("\nemail alerts (lib/notify.ts, a stand-in for the Google script)");
+
+const { flushNotices } = await import("../lib/notify.ts");
+
+const HOOK = "https://script.google.com/macros/s/AKfycbTestDeployment0123456789abcdef/exec";
+const hook = { posts: [], mode: "ok", to: "raheeqkanjo@gmail.com" };
+const sent = () => hook.posts.filter((p) => p.items).flatMap((p) => p.items);
+const googleFetch = globalThis.fetch;
+globalThis.fetch = async (input, init = {}) => {
+  const url = typeof input === "string" ? input : input.url;
+  if (!url.startsWith("https://script.google.com/")) return googleFetch(input, init);
+  const body = JSON.parse(init.body);
+  hook.posts.push(body);
+  if (hook.mode === "html") return new Response("<!doctype html><title>Sign in</title>", { status: 200 });
+  if (hook.mode === "down") throw new TypeError("fetch failed");
+  if (hook.mode === "refuse") return reply(200, { ok: false, error: "hourly limit reached" });
+  return reply(200, { ok: true, to: hook.to });
+};
+const queue = async () =>
+  (await rdb.query(`SELECT kind, "refId", attempts, "sentAt", "gaveUpAt", "claimedAt", "nextAt" FROM notify_queue ORDER BY id`)).rows;
+const newMessage = (name, extra = {}) =>
+  rdb.query(
+    `INSERT INTO enquiries (name, email, phone, "serviceInterest", message, source, "createdAt")
+     VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7::timestamptz, now())) RETURNING id`,
+    [name, extra.email ?? `${name.toLowerCase()}@example.com`, extra.phone ?? null, extra.service ?? null,
+     extra.message ?? `رسالة من ${name}`, extra.source ?? "contact-form", extra.at ?? null]
+  );
+
+await check("alerts: nothing is queued while no script is connected", async () => {
+  await rdb.query(`DELETE FROM notify_queue`);
+  await newMessage("Before");
+  assert((await queue()).length === 0, "queued before anything was connected");
+  const s = await call("notify.status");
+  assert(s.connected === false && s.recipient === null, show(s));
+  assert(s.kinds.enquiry && s.kinds.recommendation && s.kinds.subscriber, show(s.kinds));
+});
+
+await check("notify.connect refuses anything but an Apps Script web app address, before fetching it", async () => {
+  for (const bad of [
+    "https://evil.example/macros/s/AKfycbTestDeployment0123456789abcdef/exec",
+    "http://script.google.com/macros/s/AKfycbTestDeployment0123456789abcdef/exec",
+    "https://script.google.com/macros/s/short/exec",
+    "https://script.google.com/macros/s/AKfycbTestDeployment0123456789abcdef/dev",
+    "https://script.google.com.evil.example/macros/s/AKfycbTestDeployment0123456789abcdef/exec",
+  ]) {
+    let threw = false;
+    try {
+      await call("notify.connect", { url: bad });
+    } catch {
+      threw = true;
+    }
+    assert(threw, `accepted ${bad}`);
+  }
+  assert(hook.posts.length === 0, `fetched ${hook.posts.length} time(s)`);
+});
+
+await check("notify.connect keeps nothing when the address answers with a web page", async () => {
+  hook.mode = "html";
+  let msg = "";
+  try {
+    await call("notify.connect", { url: HOOK });
+  } catch (e) {
+    msg = e.message;
+  }
+  assert(/exec|Anyone|أي شخص/.test(msg), `message: ${msg}`);
+  const s = await call("notify.status");
+  assert(s.connected === false, show(s));
+  assert(hook.posts.length === 1 && hook.posts[0].ping === true && hook.posts[0].v === 1, show(hook.posts));
+  hook.mode = "ok";
+});
+
+await check("notify.connect asks the script where it sends, saves it, and never shows the address again", async () => {
+  hook.posts.length = 0;
+  const s = await call("notify.connect", { url: HOOK });
+  assert(s.connected === true && s.recipient === "raheeqkanjo@gmail.com", show(s));
+  assert(hook.posts.length === 1 && hook.posts[0].ping === true, "the ping was not the only call");
+  assert(!JSON.stringify(s).includes("script.google.com"), "status hands out the script address");
+  assert(!JSON.stringify(await call("notify.status")).includes("script.google.com"), "status hands out the script address");
+  assert((await queue()).length === 0, "the message from before connecting was queued");
+});
+
+await check("alerts: a message, a recommendation and a blog signup are each sent at once with their own fields", async () => {
+  hook.posts.length = 0;
+  await newMessage("Sara", { phone: "+963 900 000 000", service: "كتابة محتوى", message: "مرحبًا، أريد مقالات للموقع." });
+  // A recommendation through the contact endpoint: turned into a draft by 018.
+  await newMessage("Lina2", { source: "recommendation", service: "Founder", message: "توصية حقيقية بما يكفي من الطول" });
+  await rdb.query(
+    `INSERT INTO newsletter_subscribers (email, name, source, "confirmedAt") VALUES ('new-reader@example.com', NULL, 'blog-subscribe', now())`
+  );
+  // Quiet: someone already on the list signs up again, an address she adds
+  // herself, a testimonial she writes herself, and a message brought in from
+  // the old file with its old date.
+  await rdb.query(
+    `INSERT INTO newsletter_subscribers (email, name, source, "confirmedAt") VALUES ('new-reader@example.com', NULL, 'blog-subscribe', now())
+     ON CONFLICT (email) DO UPDATE SET "isActive" = TRUE WHERE newsletter_subscribers."unsubscribedAt" IS NULL`
+  );
+  await rdb.query(`INSERT INTO newsletter_subscribers (email, source) VALUES ('added@example.com', 'admin')`);
+  await rdb.query(`INSERT INTO testimonials ("quoteAr","authorName","isVisible") VALUES ('نص', 'Her own', TRUE)`);
+  await newMessage("Legacy", { at: "2025-01-02T10:00:00Z" });
+  const q = await queue();
+  assert(q.map((r) => r.kind).join(",") === "enquiry,recommendation,subscriber", `queued ${q.map((r) => r.kind)}`);
+
+  const n = await flushNotices();
+  assert(n === 3, `sent ${n}`);
+  assert(hook.posts.length === 3 && hook.posts.every((p) => p.items.length === 1 && p.v === 1), "not three separate emails");
+  const [m, r, sub] = sent();
+  assert(m.kind === "enquiry" && m.name === "Sara" && m.email === "sara@example.com" && m.phone === "+963 900 000 000"
+    && m.topic === "كتابة محتوى" && m.text === "مرحبًا، أريد مقالات للموقع." && isIso(m.at), show(m));
+  assert(r.kind === "recommendation" && r.name === "Lina2" && r.email === "lina2@example.com" && r.topic === "Founder"
+    && r.text === "توصية حقيقية بما يكفي من الطول", show(r));
+  assert(sub.kind === "subscriber" && sub.email === "new-reader@example.com" && sub.name === "new-reader@example.com" && sub.text === null, show(sub));
+  assert((await queue()).every((x) => x.sentAt && !x.claimedAt), "not marked sent");
+  const s = await call("notify.status");
+  assert(isIso(s.lastSentAt) && s.waiting === 0 && s.failed === 0 && s.sentWeek === 3 && s.lastProblem === null, show(s));
+  assert((await flushNotices()) === 0 && hook.posts.length === 3, "sent again");
+});
+
+await check("alerts: one that fails is kept, retried later, and its problem shown until one gets through", async () => {
+  await rdb.query(`DELETE FROM notify_queue`);
+  hook.posts.length = 0;
+  hook.mode = "down";
+  await newMessage("Omar");
+  assert((await flushNotices()) === 0, "counted as sent");
+  let [row] = await queue();
+  assert(row.attempts === 1 && !row.sentAt && !row.claimedAt && !row.gaveUpAt, show(row));
+  const wait = new Date(row.nextAt).getTime() - Date.now();
+  assert(wait > 60_000 && wait < 180_000, `retry in ${wait} ms`);
+  let s = await call("notify.status");
+  assert(s.lastProblem === "unreachable" && isIso(s.lastErrorAt) && s.waiting === 1, show(s));
+  // Not due yet: nothing is posted.
+  await flushNotices();
+  assert(hook.posts.length === 1, "retried before it was due");
+  // The script answers again.
+  hook.mode = "ok";
+  await rdb.query(`UPDATE notify_queue SET "nextAt" = now() - interval '1 second'`);
+  assert((await flushNotices()) === 1, "not sent on the retry");
+  [row] = await queue();
+  assert(row.sentAt && row.attempts === 1, show(row));
+  s = await call("notify.status");
+  assert(s.lastProblem === null && s.lastError === null && s.waiting === 0, show(s));
+});
+
+await check("alerts: the script's own refusal is shown in its words, and a day of failures is given up", async () => {
+  await rdb.query(`DELETE FROM notify_queue`);
+  hook.mode = "refuse";
+  await newMessage("Huda");
+  await flushNotices();
+  let s = await call("notify.status");
+  assert(s.lastProblem === "refused" && s.lastError === "hourly limit reached", show(s));
+  await rdb.query(`UPDATE notify_queue SET "createdAt" = now() - interval '25 hours', "nextAt" = now() - interval '1 second', attempts = 9`);
+  await flushNotices();
+  const [row] = await queue();
+  assert(row.gaveUpAt && !row.sentAt && row.attempts === 10, show(row));
+  s = await call("notify.status");
+  assert(s.failed === 1 && s.waiting === 0, show(s));
+  hook.mode = "ok";
+  const before = hook.posts.length;
+  await rdb.query(`UPDATE notify_queue SET "nextAt" = now() - interval '1 second'`);
+  assert((await flushNotices()) === 0 && hook.posts.length === before, "a given-up alert was sent");
+});
+
+await check("alerts: more than three at once go as one email, each sent once even with two senders", async () => {
+  await rdb.query(`DELETE FROM notify_queue`);
+  hook.mode = "down";
+  for (const name of ["A1", "A2", "A3", "A4", "A5"]) await newMessage(name);
+  await flushNotices();
+  hook.mode = "ok";
+  hook.posts.length = 0;
+  await rdb.query(`UPDATE notify_queue SET "nextAt" = now() - interval '1 second'`);
+  const [a, b] = await Promise.all([flushNotices(), flushNotices()]);
+  assert(a + b === 5, `sent ${a} + ${b}`);
+  assert(hook.posts.length === 1 && hook.posts[0].items.length === 5, `posts: ${hook.posts.map((p) => p.items.length)}`);
+  assert(hook.posts[0].items.map((i) => i.name).join() === "A1,A2,A3,A4,A5", "out of order");
+});
+
+await check("alerts: a message deleted before its alert went out is never announced", async () => {
+  await rdb.query(`DELETE FROM notify_queue`);
+  hook.mode = "down";
+  const { rows: [m] } = await newMessage("Spam");
+  await flushNotices();
+  hook.mode = "ok";
+  hook.posts.length = 0;
+  await rdb.query(`DELETE FROM enquiries WHERE id = $1`, [m.id]);
+  await rdb.query(`UPDATE notify_queue SET "nextAt" = now() - interval '1 second'`);
+  assert((await flushNotices()) === 0 && hook.posts.length === 0, "announced a deleted message");
+  assert((await queue()).length === 0, "the row stayed");
+});
+
+await check("alerts: a recommendation sent again is announced again; one already approved is not", async () => {
+  await rdb.query(`DELETE FROM notify_queue`);
+  hook.posts.length = 0;
+  await rdb.query(recInsert, ["نص التوصية الأولى بطول كافٍ", "Nour", "Editor", null, "nour@example.com", null]);
+  const { rows: [t1] } = await rdb.query(`SELECT id FROM testimonials WHERE "authorName" = 'Nour'`);
+  await flushNotices();
+  // The same person sends it again before she reviews it (the route's UPDATE).
+  await rdb.query(
+    `UPDATE testimonials SET "quoteAr" = $2, "submittedAt" = now() + interval '1 second' WHERE id = $1`,
+    [t1.id, "نص التوصية بعد التعديل"]
+  );
+  await flushNotices();
+  assert(hook.posts.length === 2 && sent()[1].text === "نص التوصية بعد التعديل", show(sent()));
+  // Approved, then edited by her: nothing.
+  await rdb.query(recApprove, [t1.id]);
+  await rdb.query(`UPDATE testimonials SET "submittedAt" = now() + interval '2 seconds' WHERE id = $1`, [t1.id]);
+  assert((await queue()).length === 2, "an approved one queued an alert");
+});
+
+await check("notify.kinds: a kind switched off drops what was waiting and stops new ones", async () => {
+  await rdb.query(`DELETE FROM notify_queue`);
+  hook.mode = "down";
+  await newMessage("Waiting");
+  await flushNotices();
+  const s = await call("notify.kinds", { enquiry: false, recommendation: true, subscriber: true });
+  assert(s.kinds.enquiry === false && s.kinds.subscriber === true, show(s.kinds));
+  assert((await queue()).length === 0, "the waiting message alert survived");
+  await newMessage("Off");
+  await rdb.query(`INSERT INTO newsletter_subscribers (email, source) VALUES ('second@example.com', 'blog-subscribe')`);
+  const q = await queue();
+  assert(q.length === 1 && q[0].kind === "subscriber", show(q));
+  await call("notify.kinds", { enquiry: true, recommendation: true, subscriber: true });
+  hook.mode = "ok";
+});
+
+await check("notify.test sends one test email; a broken script is reported in words, not a stack", async () => {
+  hook.posts.length = 0;
+  let s = await call("notify.test");
+  assert(hook.posts.length === 1 && hook.posts[0].test === true && !hook.posts[0].items, show(hook.posts));
+  assert(isIso(s.lastSentAt), show(s));
+  hook.mode = "html";
+  let msg = "";
+  try {
+    await call("notify.test");
+  } catch (e) {
+    msg = e.message;
+  }
+  assert(/exec|Anyone|أي شخص/.test(msg), `message: ${msg}`);
+  s = await call("notify.status");
+  assert(s.lastProblem === "not_script", show(s));
+  hook.mode = "ok";
+});
+
+await check("notify.disconnect forgets the script and what was waiting; nothing queues after", async () => {
+  hook.mode = "down";
+  await newMessage("Last");
+  await flushNotices();
+  const s = await call("notify.disconnect");
+  assert(s.connected === false && s.recipient === null && s.waiting === 0, show(s));
+  const { rows: [st] } = await rdb.query(`SELECT "hookUrl", recipient FROM notify_settings`);
+  assert(st.hookUrl === null && st.recipient === null, show(st));
+  await newMessage("After");
+  const q = await queue();
+  assert(q.every((r) => r.sentAt || r.gaveUpAt), show(q));
+  assert((await flushNotices()) === 0, "sent with nothing connected");
+  hook.mode = "ok";
+});
+
+globalThis.fetch = googleFetch;
 globalThis.fetch = realFetch;
 
 await rdb.close();

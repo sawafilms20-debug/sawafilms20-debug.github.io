@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { ImageField } from "../MediaPicker";
+import EmailAlertsPanel from "./EmailAlertsPanel";
 import { rpc, RpcError } from "../rpc";
 import type { SectionProps } from "../types";
 import { t, useLang } from "../i18n";
@@ -35,7 +36,7 @@ const valuesOf = (items: Setting[]): Values =>
  *  the site falls back to its built-in default instead of rendering nothing. */
 const orNull = (v: string | null) => (v && v.trim() ? v.trim() : null);
 
-export default function SiteSettingsSection({ toast, onCountsChanged }: SectionProps) {
+export default function SiteSettingsSection({ toast, confirm, role, onCountsChanged }: SectionProps) {
   useLang();
   const [items, setItems] = useState<Setting[]>([]);
   const [saved, setSaved] = useState<Values>({});
@@ -139,15 +140,31 @@ export default function SiteSettingsSection({ toast, onCountsChanged }: SectionP
     }
   };
 
-  if (loading) return <Loading label={t("جارٍ تحميل إعدادات الموقع…", "Loading site settings…")} />;
+  // Its own panel with its own saving: each switch there takes effect at once.
+  const alerts = <EmailAlertsPanel toast={toast} confirm={confirm} role={role} />;
+
+  if (loading) {
+    return (
+      <>
+        {alerts}
+        <Loading label={t("جارٍ تحميل إعدادات الموقع…", "Loading site settings…")} />
+      </>
+    );
+  }
 
   if (error && !items.length) {
-    return <LoadError message={error} onRetry={() => setReloadKey((k) => k + 1)} />;
+    return (
+      <>
+        {alerts}
+        <LoadError message={error} onRetry={() => setReloadKey((k) => k + 1)} />
+      </>
+    );
   }
 
   if (!items.length) {
     return (
       <>
+        {alerts}
         <EmptyState
           title={t("لا توجد إعدادات لعرضها", "No settings to show")}
           body={t(
@@ -163,6 +180,7 @@ export default function SiteSettingsSection({ toast, onCountsChanged }: SectionP
 
   return (
     <>
+      {alerts}
       {error && <p className="adm-err" role="alert">{error}</p>}
 
       <div className="adm-panel">

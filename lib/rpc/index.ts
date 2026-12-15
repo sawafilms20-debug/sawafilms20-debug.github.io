@@ -21,6 +21,7 @@ import { linkedinRouter } from "./routers/linkedin";
 import { recommendationsRouter } from "./routers/recommendations";
 import { searchRouter } from "./routers/search";
 import { googleRouter } from "./routers/google";
+import { notifyRouter } from "./routers/notify";
 
 export const ROUTERS: Record<string, Router> = {
   auth: authRouter,
@@ -45,6 +46,7 @@ export const ROUTERS: Record<string, Router> = {
   recommendations: recommendationsRouter,
   search: searchRouter,
   google: googleRouter,
+  notify: notifyRouter,
 };
 
 export type RouterName = keyof typeof ROUTERS;

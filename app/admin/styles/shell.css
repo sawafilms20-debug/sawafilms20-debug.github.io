@@ -214,3 +214,34 @@ body:has(.adm-app) > .skip-link{display:none}
   .sh-top .sh-publish{padding-inline:12px}
   .sh-top .sh-publish .sh-dot{display:none}
 }
+
+/* «تنبيهات البريد» at the top of Site settings (sections/EmailAlertsPanel.tsx).
+   The same status line as «ما يراه جوجل»: good #2f5e1f, warn gold. */
+.nt-status{display:flex;align-items:center;justify-content:space-between;gap:14px 20px;flex-wrap:wrap}
+.nt-status-main{display:flex;align-items:flex-start;gap:12px;min-width:0;flex:1 1 300px}
+.nt-dot{
+  flex:0 0 10px;width:10px;height:10px;margin-top:9px;border-radius:50%;
+  background:#3f8a2a;box-shadow:0 0 0 4px #e5f1df;
+}
+.nt-dot.is-warn{background:#c79a3b;box-shadow:0 0 0 4px #f6ecd5}
+.nt-dot.is-off{background:#b9ada0;box-shadow:0 0 0 4px var(--sand)}
+.nt-sub{margin:2px 0 0;font-size:13px;line-height:1.8;color:var(--muted);overflow-wrap:anywhere;max-width:72ch}
+.nt-sub b{color:var(--ink);font-weight:700}
+.nt-actions{display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap}
+.nt-body{margin-top:16px}
+.nt-kinds{list-style:none;margin:16px 0 0;padding:0;border-top:1px solid var(--line)}
+.nt-kinds li{
+  display:flex;align-items:center;justify-content:space-between;gap:16px;
+  padding:10px 0;border-bottom:1px solid var(--line);font-size:14px;color:var(--ink);
+}
+.nt-fine{margin:12px 0 0;font-size:12.5px;line-height:1.85;color:var(--muted)}
+.nt-foot{display:flex;align-items:center;gap:6px 16px;flex-wrap:wrap;margin-top:10px}
+.nt-foot .nt-connect{flex:1 1 100%}
+.nt-connect{display:flex;align-items:flex-start;gap:10px 12px;flex-wrap:wrap}
+.nt-connect .adm-field{flex:1 1 340px;margin:0}
+/* Level with the input, not the label above it. */
+.nt-connect > .btn{margin-top:25px}
+@media(max-width:560px){
+  .nt-status .nt-actions{width:100%}
+  .nt-connect > .btn{margin-top:0}
+}

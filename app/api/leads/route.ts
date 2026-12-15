@@ -6,6 +6,7 @@ import { rateLimit } from "@/lib/rateLimit";
 import { recordError } from "@/lib/errorLog";
 import { isValidEmail } from "@/lib/email";
 import { isSelfHost } from "@/lib/analyticsLabels";
+import { kickNotices } from "@/lib/notify";
 
 /* The public contact endpoint.
 
@@ -107,6 +108,8 @@ export async function POST(req: Request) {
           [name, email, phone, serviceInterest, message, source, utmSource, utmCampaign, utmMedium, refHost]
         );
       }
+      // The email to her inbox, if alerts are on (lib/notify.ts).
+      kickNotices();
       return NextResponse.json({ ok: true }, { headers: cors });
     } catch (e) {
       // The caller is anonymous: a driver error names the host and the schema.

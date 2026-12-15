@@ -193,7 +193,7 @@ const TITLES: Record<SectionId, { h: Pair; sub: Pair }> = {
   },
   siteSettings: {
     h: { ar: "إعدادات الموقع", en: "Site settings" },
-    sub: { ar: "الشعار، روابط التواصل، وبيانات الاتصال.", en: "Logo, social links and contact details." },
+    sub: { ar: "تنبيهات البريد، الشعار، روابط التواصل، وبيانات الاتصال.", en: "Email alerts, logo, social links and contact details." },
   },
   account: {
     h: { ar: "حسابي", en: "My account" },
